@@ -1,0 +1,8 @@
+.env
+.pytest_cache/
+__pycache__/
+*.pyc
+*.pyo
+venv/
+test_emoti.db
+.stream_runtime_source.json

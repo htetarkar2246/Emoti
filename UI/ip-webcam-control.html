@@ -1,0 +1,947 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>IP Webcam Control</title>
+  <style>
+    :root {
+      color-scheme: dark;
+      --bg: #07111a;
+      --bg-soft: #0d1824;
+      --panel: rgba(10, 18, 28, 0.88);
+      --panel-strong: rgba(16, 27, 40, 0.96);
+      --card: rgba(255, 255, 255, 0.05);
+      --border: rgba(162, 196, 222, 0.18);
+      --border-strong: rgba(131, 198, 245, 0.32);
+      --text: #eef5fb;
+      --muted: #99acbe;
+      --accent: #73d0ff;
+      --accent-strong: #3db8ff;
+      --good: #57d49a;
+      --warn: #ffc96b;
+      --bad: #ff7b7b;
+      --shadow: 0 28px 70px rgba(0, 0, 0, 0.34);
+    }
+
+    * {
+      box-sizing: border-box;
+    }
+
+    body {
+      margin: 0;
+      min-height: 100vh;
+      font-family: "Segoe UI", "Helvetica Neue", Arial, sans-serif;
+      color: var(--text);
+      background:
+        radial-gradient(circle at top, rgba(61, 184, 255, 0.12), transparent 28%),
+        linear-gradient(180deg, var(--bg) 0%, #081019 45%, #060c12 100%);
+    }
+
+    .app-shell {
+      width: min(1240px, calc(100% - 28px));
+      margin: 20px auto;
+      display: grid;
+      gap: 16px;
+    }
+
+    .surface {
+      border: 1px solid var(--border);
+      border-radius: 26px;
+      background: linear-gradient(180deg, rgba(255, 255, 255, 0.04), rgba(255, 255, 255, 0.02));
+      backdrop-filter: blur(20px);
+      box-shadow: var(--shadow);
+    }
+
+    .hero {
+      padding: 22px 24px;
+      display: flex;
+      flex-wrap: wrap;
+      justify-content: space-between;
+      gap: 16px;
+      align-items: flex-start;
+    }
+
+    .eyebrow {
+      display: inline-flex;
+      align-items: center;
+      gap: 8px;
+      padding: 7px 12px;
+      border-radius: 999px;
+      background: rgba(115, 208, 255, 0.1);
+      border: 1px solid rgba(115, 208, 255, 0.16);
+      color: #bfe9ff;
+      font-size: 12px;
+      letter-spacing: 0.08em;
+      text-transform: uppercase;
+    }
+
+    .title {
+      margin: 12px 0 6px;
+      font-size: clamp(28px, 4vw, 38px);
+      line-height: 1.04;
+      letter-spacing: -0.03em;
+    }
+
+    .subtitle {
+      margin: 0;
+      max-width: 720px;
+      color: var(--muted);
+      font-size: 15px;
+      line-height: 1.55;
+    }
+
+    .status-cluster {
+      display: flex;
+      flex-wrap: wrap;
+      gap: 10px;
+      justify-content: flex-end;
+    }
+
+    .status-pill,
+    .metric-pill {
+      display: inline-flex;
+      align-items: center;
+      gap: 10px;
+      padding: 11px 14px;
+      border-radius: 999px;
+      border: 1px solid var(--border);
+      background: rgba(255, 255, 255, 0.05);
+      min-height: 42px;
+      font-size: 13px;
+    }
+
+    .metric-pill {
+      gap: 8px;
+      font-variant-numeric: tabular-nums;
+    }
+
+    .metric-pill strong {
+      color: var(--text);
+      font-size: 14px;
+    }
+
+    .dot {
+      width: 10px;
+      height: 10px;
+      border-radius: 50%;
+      background: var(--muted);
+      box-shadow: 0 0 0 4px rgba(255, 255, 255, 0.04);
+      flex: 0 0 auto;
+    }
+
+    .dot.live {
+      background: var(--good);
+    }
+
+    .dot.recording {
+      background: var(--bad);
+    }
+
+    .console {
+      padding: 16px;
+      display: grid;
+      gap: 16px;
+    }
+
+    .media-console {
+      display: grid;
+      grid-template-columns: minmax(0, 1.55fr) minmax(320px, 0.95fr);
+      gap: 16px;
+      align-items: start;
+    }
+
+    .stage-card,
+    .tool-card,
+    .log-card {
+      background: linear-gradient(180deg, var(--panel-strong), var(--panel));
+      border: 1px solid var(--border);
+      border-radius: 24px;
+      overflow: hidden;
+    }
+
+    .stage-card {
+      padding: 14px;
+      display: grid;
+      gap: 12px;
+    }
+
+    .stage-frame {
+      position: relative;
+      min-height: 520px;
+      border-radius: 20px;
+      overflow: hidden;
+      background:
+        linear-gradient(135deg, rgba(115, 208, 255, 0.08), transparent 40%),
+        #02060a;
+      border: 1px solid rgba(131, 198, 245, 0.16);
+    }
+
+    .stage-frame img {
+      display: block;
+      width: 100%;
+      height: 100%;
+      object-fit: cover;
+      background: #000;
+    }
+
+    .stage-topbar,
+    .stage-actions {
+      position: absolute;
+      left: 14px;
+      right: 14px;
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 12px;
+      z-index: 2;
+      pointer-events: none;
+    }
+
+    .stage-topbar {
+      top: 14px;
+      flex-wrap: wrap;
+    }
+
+    .stage-actions {
+      bottom: 14px;
+    }
+
+    .stage-topbar > *,
+    .stage-actions > * {
+      pointer-events: auto;
+    }
+
+    .topbar-left,
+    .topbar-right,
+    .action-row {
+      display: flex;
+      flex-wrap: wrap;
+      gap: 10px;
+      align-items: center;
+    }
+
+    .glass-chip {
+      display: inline-flex;
+      align-items: center;
+      gap: 8px;
+      padding: 10px 12px;
+      border-radius: 999px;
+      border: 1px solid rgba(255, 255, 255, 0.12);
+      background: rgba(4, 10, 16, 0.58);
+      backdrop-filter: blur(16px);
+      color: var(--text);
+      font-size: 13px;
+      font-variant-numeric: tabular-nums;
+    }
+
+    .overlay {
+      position: absolute;
+      inset: 0;
+      display: none;
+      place-items: center;
+      padding: 24px;
+      text-align: center;
+      color: #d8e4ef;
+      background: linear-gradient(180deg, rgba(0, 0, 0, 0.22), rgba(0, 0, 0, 0.7));
+      z-index: 1;
+    }
+
+    .overlay.visible {
+      display: grid;
+    }
+
+    .overlay-card {
+      max-width: 420px;
+      padding: 18px 20px;
+      border-radius: 18px;
+      border: 1px solid rgba(255, 255, 255, 0.12);
+      background: rgba(6, 11, 16, 0.72);
+      backdrop-filter: blur(10px);
+      line-height: 1.5;
+    }
+
+    .frame-caption {
+      display: flex;
+      flex-wrap: wrap;
+      justify-content: space-between;
+      gap: 10px;
+      align-items: center;
+      padding: 2px 4px 0;
+    }
+
+    .frame-caption h2 {
+      margin: 0;
+      font-size: 16px;
+      letter-spacing: 0.01em;
+    }
+
+    .frame-caption p {
+      margin: 0;
+      color: var(--muted);
+      font-size: 13px;
+    }
+
+    .tool-card {
+      padding: 18px;
+      display: grid;
+      gap: 18px;
+      align-content: start;
+    }
+
+    .tool-head {
+      display: flex;
+      flex-wrap: wrap;
+      justify-content: space-between;
+      gap: 12px;
+      align-items: center;
+    }
+
+    .tool-head h2,
+    .log-head h2 {
+      margin: 0;
+      font-size: 16px;
+      letter-spacing: 0.02em;
+    }
+
+    .tool-head p,
+    .log-head p {
+      margin: 4px 0 0;
+      color: var(--muted);
+      font-size: 13px;
+    }
+
+    .tool-badges {
+      display: flex;
+      gap: 8px;
+      flex-wrap: wrap;
+    }
+
+    .tool-badge {
+      padding: 8px 11px;
+      border-radius: 999px;
+      border: 1px solid var(--border);
+      background: rgba(255, 255, 255, 0.04);
+      color: #d6e4ef;
+      font-size: 12px;
+    }
+
+    .tool-section {
+      display: grid;
+      gap: 10px;
+      padding: 14px;
+      border-radius: 18px;
+      background: var(--card);
+      border: 1px solid rgba(255, 255, 255, 0.06);
+    }
+
+    .section-row {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 12px;
+    }
+
+    .section-label {
+      margin: 0;
+      font-size: 13px;
+      text-transform: uppercase;
+      letter-spacing: 0.08em;
+      color: var(--muted);
+    }
+
+    .section-note {
+      margin: 0;
+      color: var(--muted);
+      font-size: 13px;
+      line-height: 1.5;
+    }
+
+    .button-row {
+      display: grid;
+      grid-template-columns: repeat(2, minmax(0, 1fr));
+      gap: 10px;
+    }
+
+    button {
+      appearance: none;
+      border: 1px solid var(--border);
+      border-radius: 16px;
+      padding: 13px 15px;
+      color: var(--text);
+      background: linear-gradient(180deg, rgba(255, 255, 255, 0.1), rgba(255, 255, 255, 0.04));
+      font-size: 14px;
+      font-weight: 700;
+      cursor: pointer;
+      transition: transform 0.18s ease, border-color 0.18s ease, background 0.18s ease, opacity 0.18s ease;
+    }
+
+    button:hover:not(:disabled) {
+      transform: translateY(-1px);
+      border-color: var(--border-strong);
+    }
+
+    button:disabled {
+      opacity: 0.54;
+      cursor: not-allowed;
+    }
+
+    .primary-btn {
+      border-color: rgba(115, 208, 255, 0.3);
+      background: linear-gradient(180deg, rgba(115, 208, 255, 0.2), rgba(115, 208, 255, 0.08));
+    }
+
+    .record-stop {
+      border-color: rgba(255, 123, 123, 0.34);
+      background: linear-gradient(180deg, rgba(255, 123, 123, 0.18), rgba(255, 123, 123, 0.08));
+    }
+
+    .ghost-btn {
+      padding: 11px 13px;
+      min-width: 118px;
+      border-radius: 999px;
+      background: rgba(5, 12, 18, 0.62);
+      backdrop-filter: blur(14px);
+    }
+
+    .toggle-grid {
+      display: grid;
+      grid-template-columns: repeat(3, minmax(0, 1fr));
+      gap: 10px;
+    }
+
+    .tool-toggle {
+      display: grid;
+      gap: 8px;
+      padding: 12px;
+      border-radius: 16px;
+      border: 1px solid rgba(255, 255, 255, 0.08);
+      background: rgba(255, 255, 255, 0.03);
+      min-height: 98px;
+    }
+
+    .tool-toggle strong {
+      font-size: 14px;
+    }
+
+    .tool-toggle span {
+      font-size: 12px;
+      color: var(--muted);
+      line-height: 1.45;
+    }
+
+    .tool-state {
+      display: inline-flex;
+      align-items: center;
+      gap: 8px;
+      width: fit-content;
+      padding: 7px 10px;
+      border-radius: 999px;
+      background: rgba(255, 255, 255, 0.05);
+      border: 1px solid rgba(255, 255, 255, 0.06);
+      font-size: 12px;
+    }
+
+    .config-list {
+      display: grid;
+      gap: 7px;
+      margin: 0;
+      padding: 0;
+      list-style: none;
+      font-size: 13px;
+      color: var(--muted);
+      word-break: break-all;
+    }
+
+    .config-list strong {
+      color: var(--text);
+    }
+
+    .log-card {
+      padding: 18px;
+      display: grid;
+      gap: 12px;
+    }
+
+    .log-head {
+      display: flex;
+      justify-content: space-between;
+      gap: 12px;
+      align-items: end;
+      flex-wrap: wrap;
+    }
+
+    .log {
+      min-height: 240px;
+      max-height: 340px;
+      overflow: auto;
+      border-radius: 18px;
+      border: 1px solid rgba(255, 255, 255, 0.06);
+      background: #071019;
+      padding: 12px;
+      font: 12px/1.55 Consolas, monospace;
+      white-space: pre-wrap;
+    }
+
+    .log-line {
+      margin: 0 0 8px;
+    }
+
+    .log-line.ok {
+      color: #93e8b6;
+    }
+
+    .log-line.error {
+      color: #ff9c9c;
+    }
+
+    .log-line.info {
+      color: #9fd7ff;
+    }
+
+    @media (max-width: 980px) {
+      .media-console {
+        grid-template-columns: 1fr;
+      }
+
+      .stage-frame {
+        min-height: 380px;
+      }
+    }
+
+    @media (max-width: 640px) {
+      .app-shell {
+        width: min(100%, calc(100% - 16px));
+        margin: 8px auto 16px;
+      }
+
+      .hero,
+      .console,
+      .tool-card,
+      .log-card,
+      .stage-card {
+        padding-left: 14px;
+        padding-right: 14px;
+      }
+
+      .stage-card {
+        padding-top: 14px;
+        padding-bottom: 14px;
+      }
+
+      .button-row,
+      .toggle-grid {
+        grid-template-columns: 1fr;
+      }
+
+      .stage-frame {
+        min-height: 280px;
+      }
+
+      .ghost-btn {
+        width: 100%;
+      }
+    }
+  </style>
+</head>
+<body>
+  <main class="app-shell">
+    <section class="surface hero">
+      <div>
+        <div class="eyebrow">Standalone Camera Console</div>
+        <h1 class="title">IP Webcam Control</h1>
+        <p class="subtitle">UI refresh for the existing camera control page. Device calls and recording behavior stay the same; the layout now keeps stream, quick actions, and media tools in one place.</p>
+      </div>
+      <div class="status-cluster">
+        <div class="status-pill"><span id="stream-dot" class="dot"></span><span id="stream-status">Stream: idle</span></div>
+        <div class="status-pill"><span id="record-dot" class="dot"></span><span id="record-status">Recording: stopped</span></div>
+      </div>
+    </section>
+
+    <section class="surface console">
+      <div class="media-console">
+        <section class="stage-card">
+          <div class="stage-frame" id="stage-frame">
+            <div class="stage-topbar">
+              <div class="topbar-left">
+                <div class="glass-chip"><span id="frame-stream-dot" class="dot"></span><span id="frame-stream-status">Preview idle</span></div>
+                <div class="glass-chip"><strong>FPS</strong><span id="fps-value">--</span></div>
+                <div class="glass-chip"><strong>Latency</strong><span id="latency-value">--</span></div>
+              </div>
+              <div class="topbar-right">
+                <div class="glass-chip"><span id="frame-record-dot" class="dot"></span><span id="frame-record-status">Recording off</span></div>
+              </div>
+            </div>
+
+            <img id="stream-preview" alt="IP Webcam live stream preview">
+
+            <div id="preview-overlay" class="overlay visible">
+              <div class="overlay-card">
+                <strong>Waiting for stream</strong>
+                <div style="height: 8px"></div>
+                <span>The existing `STREAM_URL` will be loaded here. If the preview fails, check reachability and the editable constants in this file.</span>
+              </div>
+            </div>
+
+            <div class="stage-actions">
+              <div class="action-row">
+                <button id="screenshot-btn" class="ghost-btn" type="button">Screenshot</button>
+                <button id="fullscreen-btn" class="ghost-btn" type="button">Fullscreen</button>
+              </div>
+            </div>
+          </div>
+
+          <div class="frame-caption">
+            <div>
+              <h2>Camera Stream Frame</h2>
+              <p>Quick actions stay inside the preview area while the existing controls move into one connected console.</p>
+            </div>
+            <div class="tool-badges">
+              <div class="tool-badge">UI-only FPS/Latency</div>
+              <div class="tool-badge">Same device commands</div>
+            </div>
+          </div>
+        </section>
+
+        <aside class="tool-card">
+          <div class="tool-head">
+            <div>
+              <h2>Media Tools</h2>
+              <p>Camera, sound, and voice are grouped into one layout frame without changing device behavior.</p>
+            </div>
+            <div class="tool-badges">
+              <div class="tool-badge">Camera</div>
+              <div class="tool-badge">Sound</div>
+              <div class="tool-badge">Voice</div>
+            </div>
+          </div>
+
+          <section class="tool-section">
+            <div class="section-row">
+              <p class="section-label">Camera Controls</p>
+              <span class="tool-state"><span class="dot live"></span>Primary actions</span>
+            </div>
+            <p class="section-note">The button meanings remain unchanged. This section only consolidates the layout.</p>
+            <div class="button-row">
+              <button id="main-btn" class="primary-btn" type="button">Main Camera</button>
+              <button id="back-btn" type="button">Back Camera</button>
+              <button id="start-recording-btn" type="button">Start Recording</button>
+              <button id="stop-recording-btn" class="record-stop" type="button">Stop Recording</button>
+            </div>
+          </section>
+
+          <section class="tool-section">
+            <div class="section-row">
+              <p class="section-label">Sound, Voice, Camera</p>
+              <span class="tool-state"><span class="dot"></span>Unified layout</span>
+            </div>
+            <div class="toggle-grid">
+              <div class="tool-toggle">
+                <strong>Sound</strong>
+                <span>Audio monitoring remains part of the device stream setup. No new transport or playback flow is added here.</span>
+                <div class="tool-state"><span class="dot"></span>Layout only</div>
+              </div>
+              <div class="tool-toggle">
+                <strong>Voice</strong>
+                <span>Voice controls are visually grouped with the rest of the media console. No new talkback behavior is introduced.</span>
+                <div class="tool-state"><span class="dot"></span>Layout only</div>
+              </div>
+              <div class="tool-toggle">
+                <strong>Camera</strong>
+                <span>Preview status, screenshot, fullscreen, switching, and recording now live in one connected interface.</span>
+                <div class="tool-state"><span class="dot live"></span>Active</div>
+              </div>
+            </div>
+          </section>
+
+          <section class="tool-section">
+            <p class="section-label">Editable Constants</p>
+            <ul class="config-list">
+              <li><strong>STREAM_URL</strong>: live stream source</li>
+              <li><strong>MAIN_CAMERA_URL</strong>: switch to main/back camera</li>
+              <li><strong>BACK_CAMERA_URL</strong>: switch to secondary/front camera</li>
+              <li><strong>START_RECORDING_URL</strong>: start recording command</li>
+              <li><strong>STOP_RECORDING_URL</strong>: stop recording command</li>
+            </ul>
+          </section>
+        </aside>
+      </div>
+
+      <section class="log-card">
+        <div class="log-head">
+          <div>
+            <h2>Debug Log</h2>
+            <p>Existing debug messages stay available for stream reloads, API calls, and failures.</p>
+          </div>
+        </div>
+        <div id="debug-log" class="log" aria-live="polite"></div>
+      </section>
+    </section>
+  </main>
+
+  <script>
+    // Configure these values through window.IP_WEBCAM_CONFIG, localStorage("ipWebcamControlConfig"),
+    // or URL query params instead of committing device-specific values here.
+    const runtimeConfig = (() => {
+      const params = new URLSearchParams(window.location.search);
+      let stored = {};
+
+      try {
+        stored = JSON.parse(window.localStorage.getItem("ipWebcamControlConfig") || "{}");
+      } catch (error) {
+        stored = {};
+      }
+
+      const globalConfig = window.IP_WEBCAM_CONFIG && typeof window.IP_WEBCAM_CONFIG === "object"
+        ? window.IP_WEBCAM_CONFIG
+        : {};
+
+      const pick = (...values) => values.find((value) => typeof value === "string" && value.trim() !== "") || "";
+
+      return {
+        streamUrl: pick(params.get("streamUrl"), stored.streamUrl, globalConfig.streamUrl),
+        mainCameraUrl: pick(params.get("mainCameraUrl"), stored.mainCameraUrl, globalConfig.mainCameraUrl),
+        backCameraUrl: pick(params.get("backCameraUrl"), stored.backCameraUrl, globalConfig.backCameraUrl),
+        startRecordingUrl: pick(params.get("startRecordingUrl"), stored.startRecordingUrl, globalConfig.startRecordingUrl),
+        stopRecordingUrl: pick(params.get("stopRecordingUrl"), stored.stopRecordingUrl, globalConfig.stopRecordingUrl),
+        basicAuthUsername: pick(params.get("username"), stored.basicAuthUsername, globalConfig.basicAuthUsername),
+        basicAuthPassword: pick(params.get("password"), stored.basicAuthPassword, globalConfig.basicAuthPassword)
+      };
+    })();
+
+    const STREAM_URL = runtimeConfig.streamUrl;
+    const MAIN_CAMERA_URL = runtimeConfig.mainCameraUrl;
+    const BACK_CAMERA_URL = runtimeConfig.backCameraUrl;
+    const START_RECORDING_URL = runtimeConfig.startRecordingUrl;
+    const STOP_RECORDING_URL = runtimeConfig.stopRecordingUrl;
+
+    // Optional auth. Leave blank if your device does not require it.
+    const BASIC_AUTH_USERNAME = runtimeConfig.basicAuthUsername;
+    const BASIC_AUTH_PASSWORD = runtimeConfig.basicAuthPassword;
+
+    const previewEl = document.getElementById("stream-preview");
+    const overlayEl = document.getElementById("preview-overlay");
+    const stageFrameEl = document.getElementById("stage-frame");
+    const streamStatusEl = document.getElementById("stream-status");
+    const streamDotEl = document.getElementById("stream-dot");
+    const frameStreamStatusEl = document.getElementById("frame-stream-status");
+    const frameStreamDotEl = document.getElementById("frame-stream-dot");
+    const recordStatusEl = document.getElementById("record-status");
+    const recordDotEl = document.getElementById("record-dot");
+    const frameRecordStatusEl = document.getElementById("frame-record-status");
+    const frameRecordDotEl = document.getElementById("frame-record-dot");
+    const fpsValueEl = document.getElementById("fps-value");
+    const latencyValueEl = document.getElementById("latency-value");
+    const debugLogEl = document.getElementById("debug-log");
+
+    const mainBtn = document.getElementById("main-btn");
+    const backBtn = document.getElementById("back-btn");
+    const startRecordingBtn = document.getElementById("start-recording-btn");
+    const stopRecordingBtn = document.getElementById("stop-recording-btn");
+    const screenshotBtn = document.getElementById("screenshot-btn");
+    const fullscreenBtn = document.getElementById("fullscreen-btn");
+
+    let streamNonce = 0;
+    let recording = false;
+    let busy = false;
+    let streamLoadStartedAt = 0;
+
+    function authHeaders() {
+      if (!BASIC_AUTH_USERNAME) {
+        return {};
+      }
+      const token = btoa(`${BASIC_AUTH_USERNAME}:${BASIC_AUTH_PASSWORD}`);
+      return { Authorization: `Basic ${token}` };
+    }
+
+    function log(message, type = "info") {
+      const line = document.createElement("div");
+      line.className = `log-line ${type}`;
+      line.textContent = `[${new Date().toLocaleTimeString()}] ${message}`;
+      debugLogEl.prepend(line);
+    }
+
+    function setBusy(nextBusy) {
+      busy = nextBusy;
+      const disabled = Boolean(nextBusy);
+      mainBtn.disabled = disabled;
+      backBtn.disabled = disabled;
+      startRecordingBtn.disabled = disabled || recording;
+      stopRecordingBtn.disabled = disabled || !recording;
+    }
+
+    function setRecordingState(nextRecording) {
+      recording = nextRecording;
+      const recordText = recording ? "recording" : "stopped";
+      recordStatusEl.textContent = `Recording: ${recordText}`;
+      recordDotEl.className = `dot ${recording ? "recording" : ""}`;
+      frameRecordStatusEl.textContent = recording ? "Recording on" : "Recording off";
+      frameRecordDotEl.className = `dot ${recording ? "recording" : ""}`;
+      setBusy(false);
+    }
+
+    function setMetricDisplay(fpsText = "--", latencyText = "--") {
+      fpsValueEl.textContent = fpsText;
+      latencyValueEl.textContent = latencyText;
+    }
+
+    function setStreamState(live, text) {
+      streamStatusEl.textContent = `Stream: ${text}`;
+      streamDotEl.className = `dot ${live ? "live" : ""}`;
+      frameStreamStatusEl.textContent = live ? "Preview live" : `Preview ${text}`;
+      frameStreamDotEl.className = `dot ${live ? "live" : ""}`;
+    }
+
+    function reloadStream() {
+      streamNonce += 1;
+      streamLoadStartedAt = performance.now();
+      const separator = STREAM_URL.includes("?") ? "&" : "?";
+      previewEl.src = `${STREAM_URL}${separator}_ts=${Date.now()}&_n=${streamNonce}`;
+      setStreamState(false, "reloading");
+      setMetricDisplay("--", "--");
+      overlayEl.classList.add("visible");
+      log(`Reloaded stream: ${previewEl.src}`, "info");
+    }
+
+    async function callDeviceApi(label, url) {
+      if (!url) {
+        log(`${label}: URL is empty. Edit the constants in this file.`, "error");
+        throw new Error(`${label} URL is not configured`);
+      }
+
+      log(`${label}: sending request to ${url}`, "info");
+      const response = await fetch(url, {
+        method: "GET",
+        headers: {
+          ...authHeaders()
+        },
+        cache: "no-store",
+        mode: "cors"
+      });
+
+      const bodyText = await response.text().catch(() => "");
+      const summary = `${label}: HTTP ${response.status}${bodyText ? ` | ${bodyText.slice(0, 240)}` : ""}`;
+      log(summary, response.ok ? "ok" : "error");
+
+      if (!response.ok) {
+        throw new Error(summary);
+      }
+
+      return { status: response.status, bodyText };
+    }
+
+    async function handleCameraSwitch(label, url) {
+      if (busy) return;
+      setBusy(true);
+      try {
+        await callDeviceApi(label, url);
+        reloadStream();
+      } catch (error) {
+        log(error.message || `${label}: failed`, "error");
+        setBusy(false);
+      }
+    }
+
+    async function handleStartRecording() {
+      if (busy || recording) return;
+      setBusy(true);
+      try {
+        await callDeviceApi("Start recording", START_RECORDING_URL);
+        setRecordingState(true);
+        reloadStream();
+      } catch (error) {
+        log(error.message || "Start recording failed", "error");
+        setRecordingState(false);
+      }
+    }
+
+    async function handleStopRecording() {
+      if (busy || !recording) return;
+      setBusy(true);
+      try {
+        await callDeviceApi("Stop recording", STOP_RECORDING_URL);
+        setRecordingState(false);
+        reloadStream();
+      } catch (error) {
+        log(error.message || "Stop recording failed", "error");
+        setBusy(false);
+      }
+    }
+
+    async function handleScreenshot() {
+      if (!previewEl.complete || !previewEl.naturalWidth) {
+        log("Screenshot skipped: stream frame is not ready yet.", "error");
+        return;
+      }
+
+      const canvas = document.createElement("canvas");
+      canvas.width = previewEl.naturalWidth;
+      canvas.height = previewEl.naturalHeight;
+      const context = canvas.getContext("2d");
+
+      if (!context) {
+        log("Screenshot failed: canvas context is unavailable.", "error");
+        return;
+      }
+
+      try {
+        context.drawImage(previewEl, 0, 0, canvas.width, canvas.height);
+        const link = document.createElement("a");
+        link.href = canvas.toDataURL("image/png");
+        link.download = `ip-webcam-${Date.now()}.png`;
+        link.click();
+        log("Screenshot captured from current preview frame.", "ok");
+      } catch (error) {
+        log("Screenshot failed. The stream may block canvas export because of cross-origin restrictions.", "error");
+      }
+    }
+
+    async function handleFullscreen() {
+      try {
+        if (document.fullscreenElement) {
+          await document.exitFullscreen();
+          log("Exited fullscreen preview.", "info");
+          return;
+        }
+        await stageFrameEl.requestFullscreen();
+        log("Entered fullscreen preview.", "info");
+      } catch (error) {
+        log("Fullscreen request failed in this browser.", "error");
+      }
+    }
+
+    previewEl.addEventListener("load", () => {
+      const latencyMs = streamLoadStartedAt ? Math.round(performance.now() - streamLoadStartedAt) : null;
+      setMetricDisplay("--", latencyMs === null ? "--" : `${latencyMs} ms`);
+      setStreamState(true, "live");
+      overlayEl.classList.remove("visible");
+    });
+
+    previewEl.addEventListener("error", () => {
+      setStreamState(false, "error");
+      setMetricDisplay("--", "--");
+      overlayEl.classList.add("visible");
+      overlayEl.querySelector(".overlay-card").innerHTML = "<strong>Stream failed to load</strong><div style='height: 8px'></div><span>Check `STREAM_URL`, authentication, certificate trust, and network reachability.</span>";
+      log("Stream preview failed to load.", "error");
+    });
+
+    mainBtn.addEventListener("click", () => {
+      handleCameraSwitch("Switch to main camera", MAIN_CAMERA_URL);
+    });
+
+    backBtn.addEventListener("click", () => {
+      handleCameraSwitch("Switch to secondary camera", BACK_CAMERA_URL);
+    });
+
+    startRecordingBtn.addEventListener("click", handleStartRecording);
+    stopRecordingBtn.addEventListener("click", handleStopRecording);
+    screenshotBtn.addEventListener("click", handleScreenshot);
+    fullscreenBtn.addEventListener("click", handleFullscreen);
+
+    setRecordingState(false);
+    setMetricDisplay("--", "--");
+    reloadStream();
+    log("Page initialized.", "info");
+  </script>
+</body>
+</html>

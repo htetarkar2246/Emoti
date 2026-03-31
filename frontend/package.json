@@ -1,0 +1,31 @@
+{
+  "name": "emoti-frontend",
+  "version": "0.1.0",
+  "private": true,
+  "scripts": {
+    "clean": "node -e \"const fs=require('fs'); fs.rmSync('.next',{recursive:true,force:true}); fs.rmSync('.turbo',{recursive:true,force:true}); console.log('Cleaned .next/.turbo');\"",
+    "dev": "next dev -p 3000",
+    "dev:clean": "npm run clean && next dev -p 3000",
+    "dev:fresh": "npm run dev:clean",
+    "build": "next build",
+    "rebuild": "npm run clean && npm run build",
+    "start": "next start -p 3000",
+    "start:fresh": "npm run rebuild && next start -p 3000",
+    "lint": "eslint . --max-warnings=0",
+    "test:camera-selection": "node -e \"require('fs').rmSync('.test-dist',{recursive:true,force:true})\" && tsc -p tsconfig.camera-tests.json && node --test .test-dist/tests/webcamSelection.test.js"
+  },
+  "dependencies": {
+    "next": "15.4.6",
+    "react": "19.1.1",
+    "react-dom": "19.1.1"
+  },
+  "devDependencies": {
+    "@eslint/eslintrc": "3.3.1",
+    "@types/node": "24.3.0",
+    "@types/react": "19.1.11",
+    "@types/react-dom": "19.1.7",
+    "eslint": "9.34.0",
+    "eslint-config-next": "15.4.6",
+    "typescript": "5.9.2"
+  }
+}

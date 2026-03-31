@@ -1,0 +1,7 @@
+.env.local
+.env.*.local
+.next/
+.turbo/
+node_modules/
+tsconfig.tsbuildinfo
+npm-debug.log*

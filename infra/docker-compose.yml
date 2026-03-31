@@ -1,0 +1,95 @@
+services:
+  postgres:
+    image: postgres:16
+    environment:
+      POSTGRES_DB: ${POSTGRES_DB:-emoti}
+      POSTGRES_USER: ${POSTGRES_USER:-emoti}
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:-emoti_dev_password}
+    ports:
+      - "5432:5432"
+    volumes:
+      - postgres_data:/var/lib/postgresql/data
+
+  redis:
+    image: redis:7
+    ports:
+      - "6379:6379"
+    volumes:
+      - redis_data:/data
+
+  api:
+    build:
+      context: ../backend
+    environment:
+      ENVIRONMENT: ${ENVIRONMENT:-dev}
+      ALLOW_BOOTSTRAP_USER: ${ALLOW_BOOTSTRAP_USER:-false}
+      CORS_ORIGINS: ${CORS_ORIGINS:-http://localhost:3000,http://127.0.0.1:3000}
+      ADMIN_USERNAMES: ${ADMIN_USERNAMES:-admin}
+      DATABASE_URL: ${DATABASE_URL:-postgresql+psycopg://emoti:emoti_dev_password@postgres:5432/emoti}
+      REDIS_URL: ${REDIS_URL:-redis://redis:6379/0}
+      JWT_SECRET: ${JWT_SECRET:-local-dev-jwt-secret}
+      JWT_ALGORITHM: ${JWT_ALGORITHM:-HS256}
+      ACCESS_TOKEN_EXPIRE_MINUTES: ${ACCESS_TOKEN_EXPIRE_MINUTES:-10}
+      REFRESH_TOKEN_EXPIRE_MINUTES: ${REFRESH_TOKEN_EXPIRE_MINUTES:-1440}
+      FACE_MATCH_THRESHOLD: ${FACE_MATCH_THRESHOLD:-0.72}
+      CONTROL_TOKEN_TTL_SECONDS: ${CONTROL_TOKEN_TTL_SECONDS:-60}
+      CONTROL_COMMAND_TTL_SECONDS: ${CONTROL_COMMAND_TTL_SECONDS:-300}
+      CONTROL_HMAC_SECRET: ${CONTROL_HMAC_SECRET:-local-dev-control-hmac}
+      STREAM_SOURCE_URL: ${STREAM_SOURCE_URL:-}
+      STREAM_SOURCE_URLS: ${STREAM_SOURCE_URLS:-}
+      STREAM_AUDIO_SOURCE_URL: ${STREAM_AUDIO_SOURCE_URL:-}
+      STREAM_TALK_TARGET_URL: ${STREAM_TALK_TARGET_URL:-}
+      STREAM_SNAPSHOT_SOURCE_URL: ${STREAM_SNAPSHOT_SOURCE_URL:-}
+      STREAM_PTZ_MOVE_URL_TEMPLATE: ${STREAM_PTZ_MOVE_URL_TEMPLATE:-}
+      STREAM_ZOOM_IN_URL: ${STREAM_ZOOM_IN_URL:-}
+      STREAM_ZOOM_OUT_URL: ${STREAM_ZOOM_OUT_URL:-}
+      STREAM_ZOOM_SET_URL_TEMPLATE: ${STREAM_ZOOM_SET_URL_TEMPLATE:-}
+      STREAM_SOURCE_USERNAME: ${STREAM_SOURCE_USERNAME:-}
+      STREAM_SOURCE_PASSWORD: ${STREAM_SOURCE_PASSWORD:-}
+      STREAM_SOURCE_VERIFY_TLS: ${STREAM_SOURCE_VERIFY_TLS:-false}
+      STREAM_SOURCE_AUTO_FALLBACK_HTTP: ${STREAM_SOURCE_AUTO_FALLBACK_HTTP:-true}
+      STREAM_SOURCE_CA_CERT_PATH: ${STREAM_SOURCE_CA_CERT_PATH:-}
+      STREAM_ENFORCE_PRIVATE_SOURCE: ${STREAM_ENFORCE_PRIVATE_SOURCE:-true}
+      STREAM_ALLOWED_SOURCE_NETS: ${STREAM_ALLOWED_SOURCE_NETS:-100.64.0.0/10,10.0.0.0/8,172.16.0.0/12,192.168.0.0/16}
+      STREAM_DISABLE_ACCESS_TOKEN_QUERY: ${STREAM_DISABLE_ACCESS_TOKEN_QUERY:-true}
+      ROBOT_WS_TOKEN: ${ROBOT_WS_TOKEN:-local-dev-robot-token}
+      ROBOT_DEFAULT_ID: ${ROBOT_DEFAULT_ID:-robot-1}
+      LOG_LEVEL: ${LOG_LEVEL:-INFO}
+    ports:
+      - "8000:8000"
+    depends_on:
+      postgres:
+        condition: service_started
+      redis:
+        condition: service_started
+    healthcheck:
+      test: ["CMD", "python", "-c", "import urllib.request; urllib.request.urlopen('http://127.0.0.1:8000/health').read()"]
+      interval: 15s
+      timeout: 5s
+      retries: 5
+
+  frontend:
+    build:
+      context: ../frontend
+      args:
+        NEXT_PUBLIC_API_BASE_URL: ${NEXT_PUBLIC_API_BASE_URL:-http://localhost:8000/api}
+        NEXT_PUBLIC_WS_BASE_URL: ${NEXT_PUBLIC_WS_BASE_URL:-ws://localhost:8000/api}
+        NEXT_PUBLIC_CONTROL_HMAC_SECRET: ${NEXT_PUBLIC_CONTROL_HMAC_SECRET:-local-dev-control-hmac}
+    environment:
+      NEXT_PUBLIC_API_BASE_URL: ${NEXT_PUBLIC_API_BASE_URL:-http://localhost:8000/api}
+      NEXT_PUBLIC_WS_BASE_URL: ${NEXT_PUBLIC_WS_BASE_URL:-ws://localhost:8000/api}
+      NEXT_PUBLIC_CONTROL_HMAC_SECRET: ${NEXT_PUBLIC_CONTROL_HMAC_SECRET:-local-dev-control-hmac}
+    ports:
+      - "3000:3000"
+    depends_on:
+      api:
+        condition: service_healthy
+    healthcheck:
+      test: ["CMD", "wget", "--spider", "-q", "http://127.0.0.1:3000"]
+      interval: 15s
+      timeout: 5s
+      retries: 5
+
+volumes:
+  postgres_data:
+  redis_data:

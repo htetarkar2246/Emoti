@@ -1,0 +1,61 @@
+.git/
+
+# OS / editor
+.DS_Store
+Thumbs.db
+.idea/
+.vscode/
+
+# Environment files
+.env
+.env.local
+.env.*.local
+backend/.env
+frontend/.env.local
+!.env.example
+!**/.env.example
+
+# Logs
+*.log
+
+# Python
+__pycache__/
+*.py[cod]
+.pytest_cache/
+.mypy_cache/
+.ruff_cache/
+.coverage
+.coverage.*
+htmlcov/
+.venv/
+venv/
+env/
+backend/venv/
+backend/__pycache__/
+backend/.pytest_cache/
+
+# Local databases / runtime files
+*.sqlite3
+*.db
+backend/.stream_runtime_source.json
+
+# Node / Next.js
+node_modules/
+frontend/node_modules/
+.next/
+frontend/.next/
+.turbo/
+frontend/.turbo/
+coverage/
+dist/
+build/
+frontend/.test-dist/
+*.tsbuildinfo
+
+# Firmware / embedded tooling
+.pio/
+.arduinoIDE/
+*.bin
+*.elf
+*.map
+
