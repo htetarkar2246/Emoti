@@ -26,7 +26,12 @@ const INTERNAL_CAMERA_KEYWORDS = [
   "internal",
   "built-in",
   "builtin",
+  "built in",
   "facetime",
+  "facetime hd",
+  "apple",
+  "macbook",
+  "continuity camera",
   "laptop",
   "notebook",
   "truevision",
@@ -118,21 +123,34 @@ export function listDevicesForDisplay(devices: WebcamSelectionDevice[]): VideoIn
   }));
 }
 
-export function rememberableExternalDeviceId(
+export function rememberableDeviceId(
   devices: WebcamSelectionDevice[],
   activeDeviceId: string | undefined,
 ): string {
   if (!activeDeviceId) return "";
   const matched = devices.find((device) => device.deviceId === activeDeviceId);
   if (!matched) return "";
-  return classifyCameraLabel(matched.label) === "external" ? matched.deviceId : "";
+  return classifyCameraLabel(matched.label) === "unknown" ? "" : matched.deviceId;
+}
+
+type DefaultSelectionOptions = {
+  requestedDeviceId?: string;
+  rememberedDeviceId?: string;
+  platform?: "mac" | "other";
+};
+
+function firstInternalDevice(devices: WebcamSelectionDevice[]): WebcamSelectionDevice | undefined {
+  return devices.find((device) => classifyCameraLabel(device.label) === "internal");
 }
 
 export function pickPreferredDefaultDevice(
   devices: WebcamSelectionDevice[],
-  requestedDeviceId?: string,
-  rememberedDeviceId?: string,
+  options?: string | DefaultSelectionOptions,
 ): WebcamSelectionDevice | undefined {
+  const normalizedOptions: DefaultSelectionOptions =
+    typeof options === "string" ? { requestedDeviceId: options } : options || {};
+  const { requestedDeviceId, rememberedDeviceId, platform = "other" } = normalizedOptions;
+
   if (requestedDeviceId) {
     const requested = devices.find((device) => device.deviceId === requestedDeviceId);
     if (requested) return requested;
@@ -140,13 +158,20 @@ export function pickPreferredDefaultDevice(
 
   if (rememberedDeviceId) {
     const remembered = devices.find((device) => device.deviceId === rememberedDeviceId);
-    if (remembered && classifyCameraLabel(remembered.label) === "external") {
+    if (remembered && classifyCameraLabel(remembered.label) !== "unknown") {
       return remembered;
     }
   }
 
+  if (platform === "mac") {
+    const internalDevice = firstInternalDevice(devices);
+    if (internalDevice) {
+      return internalDevice;
+    }
+  }
+
   const firstExternal = devices.find((device) => classifyCameraLabel(device.label) === "external");
-  return firstExternal || devices[0];
+  return firstExternal || firstInternalDevice(devices) || devices[0];
 }
 
 export function pickUsbOnlyDevice(

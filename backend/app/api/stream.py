@@ -1,11 +1,12 @@
-import httpx
 import asyncio
+import base64
+from dataclasses import dataclass
+import httpx
 from fastapi import APIRouter, Depends, Header, HTTPException, Request, status
 from fastapi.responses import StreamingResponse
 from jose import JWTError
 from pydantic import BaseModel, Field
 from sqlalchemy.orm import Session
-import base64
 import ipaddress
 import socket
 import ssl
@@ -29,6 +30,17 @@ from app.services.stream_source import (
 from app.services.usb_camera import usb_camera_service
 
 router = APIRouter(prefix="/stream", tags=["stream"])
+
+
+@dataclass
+class _TalkbackWsState:
+    websocket: websockets.ClientConnection
+    target_url: str
+    sample_rate: int
+
+
+_talkback_ws_lock = asyncio.Lock()
+_talkback_ws_state: _TalkbackWsState | None = None
 
 
 def _is_usb_mode() -> bool:
@@ -90,6 +102,11 @@ def _talk_target_url() -> str:
 
 def _upstream_headers(state: StreamSourceState | None = None) -> dict[str, str]:
     headers = {"Connection": "close"}
+    return headers
+
+
+def _upstream_basic_headers(state: StreamSourceState | None = None) -> dict[str, str]:
+    headers = _upstream_headers(state)
     source = state or load_stream_source_state()
     username = (source.username or "").strip()
     password = source.password or ""
@@ -101,6 +118,15 @@ def _upstream_headers(state: StreamSourceState | None = None) -> dict[str, str]:
     return headers
 
 
+def _upstream_auth(state: StreamSourceState | None = None) -> httpx.Auth | None:
+    source = state or load_stream_source_state()
+    username = (source.username or "").strip()
+    password = source.password or ""
+    if not username:
+        return None
+    return httpx.DigestAuth(username, password)
+
+
 def _verify_config() -> bool | str:
     verify: bool | str = settings.STREAM_SOURCE_VERIFY_TLS
     if settings.STREAM_SOURCE_CA_CERT_PATH:
@@ -109,6 +135,108 @@ def _verify_config() -> bool | str:
             raise HTTPException(status_code=500, detail="STREAM_SOURCE_CA_CERT_PATH not found")
         verify = str(ca_path)
     return verify
+
+
+def _build_ws_ssl_context(verify: bool | str):
+    if verify is False:
+        ssl_ctx = ssl.create_default_context()
+        ssl_ctx.check_hostname = False
+        ssl_ctx.verify_mode = ssl.CERT_NONE
+        return ssl_ctx
+    if isinstance(verify, str):
+        return ssl.create_default_context(cafile=verify)
+    return ssl.create_default_context()
+
+
+def _wav_stream_header(sample_rate: int) -> bytes:
+    header = bytearray(44)
+    header[0:4] = b"RIFF"
+    header[4:8] = (0xFFFFFFFF).to_bytes(4, "little")
+    header[8:12] = b"WAVE"
+    header[12:16] = b"fmt "
+    header[16:20] = (16).to_bytes(4, "little")
+    header[20:22] = (1).to_bytes(2, "little")
+    header[22:24] = (1).to_bytes(2, "little")
+    header[24:28] = sample_rate.to_bytes(4, "little")
+    header[28:32] = (sample_rate * 2).to_bytes(4, "little")
+    header[32:34] = (2).to_bytes(2, "little")
+    header[34:36] = (16).to_bytes(2, "little")
+    header[36:40] = b"data"
+    header[40:44] = (0xFFFFFFFF).to_bytes(4, "little")
+    return bytes(header)
+
+
+def _split_wav_payload(payload: bytes) -> tuple[int, bytes]:
+    if len(payload) < 44 or payload[0:4] != b"RIFF" or payload[8:12] != b"WAVE":
+        raise HTTPException(status_code=400, detail="Talkback payload must be a WAV stream")
+    sample_rate = int.from_bytes(payload[24:28], "little", signed=False)
+    pcm = payload[44:]
+    if sample_rate <= 0:
+        raise HTTPException(status_code=400, detail="Talkback WAV sample rate is invalid")
+    if not pcm:
+        raise HTTPException(status_code=400, detail="Talkback WAV payload is empty")
+    return sample_rate, pcm
+
+
+async def _send_ws_talkback_chunk(
+    target_url: str,
+    headers: dict[str, str],
+    verify: bool | str,
+    payload: bytes,
+) -> None:
+    global _talkback_ws_state
+
+    sample_rate, pcm = _split_wav_payload(payload)
+    async with _talkback_ws_lock:
+        state = _talkback_ws_state
+        should_reconnect = (
+            state is None
+            or state.target_url != target_url
+            or state.sample_rate != sample_rate
+            or state.websocket.state != 1
+        )
+        if should_reconnect:
+            if state is not None:
+                try:
+                    await state.websocket.close()
+                except Exception:
+                    pass
+            ssl_ctx = _build_ws_ssl_context(verify) if target_url.startswith("wss://") else None
+            try:
+                websocket = await websockets.connect(
+                    target_url,
+                    additional_headers=headers,
+                    open_timeout=4.0,
+                    close_timeout=2.0,
+                    max_size=None,
+                    ssl=ssl_ctx,
+                )
+                await websocket.send(_wav_stream_header(sample_rate))
+            except Exception as exc:
+                detail = f"Unable to reach robot talk target: {exc.__class__.__name__}"
+                message = str(exc).strip()
+                if message:
+                    detail = f"{detail}: {message}"
+                raise HTTPException(status_code=502, detail=detail) from exc
+            _talkback_ws_state = _TalkbackWsState(
+                websocket=websocket,
+                target_url=target_url,
+                sample_rate=sample_rate,
+            )
+
+        try:
+            await _talkback_ws_state.websocket.send(pcm)
+        except Exception as exc:
+            try:
+                await _talkback_ws_state.websocket.close()
+            except Exception:
+                pass
+            _talkback_ws_state = None
+            detail = f"Unable to reach robot talk target: {exc.__class__.__name__}"
+            message = str(exc).strip()
+            if message:
+                detail = f"{detail}: {message}"
+            raise HTTPException(status_code=502, detail=detail) from exc
 
 
 def _ensure_private_source_or_fail(source_url: str, source_name: str):
@@ -141,8 +269,15 @@ async def _probe_source_url(url: str, state: StreamSourceState) -> bool:
     _ensure_private_source_or_fail(url, "STREAM_SOURCE_URL")
     verify = _verify_config()
     headers = _upstream_headers(state)
+    auth = _upstream_auth(state)
     timeout = httpx.Timeout(connect=3.0, read=3.0, write=4.0, pool=3.0)
-    async with httpx.AsyncClient(timeout=timeout, follow_redirects=True, verify=verify, trust_env=False) as client:
+    async with httpx.AsyncClient(
+        timeout=timeout,
+        follow_redirects=True,
+        verify=verify,
+        trust_env=False,
+        auth=auth,
+    ) as client:
         try:
             req = client.build_request("GET", url, headers=headers)
             resp = await client.send(req, stream=True)
@@ -340,6 +475,7 @@ async def robot_stream(
     source_url = state.source_url
     _ensure_private_source_or_fail(source_url, "STREAM_SOURCE_URL")
     verify = _verify_config()
+    auth = _upstream_auth(state)
 
     headers = _upstream_headers(state)
     client = httpx.AsyncClient(
@@ -347,6 +483,7 @@ async def robot_stream(
         follow_redirects=True,
         verify=verify,
         trust_env=False,
+        auth=auth,
         limits=httpx.Limits(max_connections=20, max_keepalive_connections=0),
     )
     upstream = await _open_upstream(client, source_url, headers, "robot stream")
@@ -405,6 +542,7 @@ async def robot_audio_stream(
     audio_url = state.audio_url
     _ensure_private_source_or_fail(audio_url, "STREAM_AUDIO_SOURCE_URL")
     verify = _verify_config()
+    auth = _upstream_auth(state)
 
     headers = _upstream_headers(state)
     client = httpx.AsyncClient(
@@ -412,6 +550,7 @@ async def robot_audio_stream(
         follow_redirects=True,
         verify=verify,
         trust_env=False,
+        auth=auth,
         limits=httpx.Limits(max_connections=20, max_keepalive_connections=0),
     )
     upstream = await _open_upstream(client, audio_url, headers, "robot audio stream")
@@ -472,39 +611,15 @@ async def robot_talk_upload(
     if not payload:
         raise HTTPException(status_code=400, detail="No audio payload received")
 
-    headers = _upstream_headers()
+    headers = _upstream_basic_headers()
     content_type = request.headers.get("content-type", "").strip()
     headers["Content-Type"] = content_type or "application/octet-stream"
 
     parsed_target = urlparse(target_url)
     scheme = parsed_target.scheme.lower()
     if scheme in {"ws", "wss"}:
-        connect_kwargs: dict = {
-            "additional_headers": headers,
-            "open_timeout": 4.0,
-            "close_timeout": 2.0,
-            "max_size": None,
-        }
-        if scheme == "wss":
-            verify = _verify_config()
-            if verify is False:
-                ssl_ctx = ssl.create_default_context()
-                ssl_ctx.check_hostname = False
-                ssl_ctx.verify_mode = ssl.CERT_NONE
-            elif isinstance(verify, str):
-                ssl_ctx = ssl.create_default_context(cafile=verify)
-            else:
-                ssl_ctx = ssl.create_default_context()
-            connect_kwargs["ssl"] = ssl_ctx
-        try:
-            async with websockets.connect(target_url, **connect_kwargs) as ws:
-                await ws.send(payload)
-        except Exception as exc:
-            detail = f"Unable to reach robot talk target: {exc.__class__.__name__}"
-            message = str(exc).strip()
-            if message:
-                detail = f"{detail}: {message}"
-            raise HTTPException(status_code=502, detail=detail) from exc
+        verify = _verify_config()
+        await _send_ws_talkback_chunk(target_url, headers, verify, payload)
         return {"ok": True, "bytes_sent": len(payload), "upstream_status": 101}
 
     method = settings.STREAM_TALK_METHOD.strip().upper() or "POST"
@@ -520,7 +635,13 @@ async def robot_talk_upload(
         limits=httpx.Limits(max_connections=20, max_keepalive_connections=0),
     )
     try:
-        upstream = await client.request(method, target_url, headers=headers, content=payload)
+        upstream = await client.request(
+            method,
+            target_url,
+            headers=headers,
+            content=payload,
+            auth=_upstream_auth(),
+        )
     except httpx.HTTPError as exc:
         await client.aclose()
         detail = f"Unable to reach robot talk target: {exc.__class__.__name__}"
@@ -574,11 +695,12 @@ async def robot_snapshot(
     _ensure_private_source_or_fail(snapshot_url, "STREAM_SNAPSHOT_SOURCE_URL")
 
     headers = _upstream_headers(state)
+    auth = _upstream_auth(state)
     verify = _verify_config()
     timeout = httpx.Timeout(connect=4.0, read=10.0, write=10.0, pool=5.0)
     async with httpx.AsyncClient(timeout=timeout, follow_redirects=True, verify=verify, trust_env=False) as client:
         try:
-            upstream = await client.get(snapshot_url, headers=headers)
+            upstream = await client.get(snapshot_url, headers=headers, auth=auth)
         except httpx.HTTPError as exc:
             detail = f"Unable to reach robot snapshot: {exc.__class__.__name__}"
             message = str(exc).strip()
@@ -615,11 +737,12 @@ def _apply_template_url(template: str, **values: int) -> str:
 async def _fire_camera_command(url: str, label: str):
     _ensure_private_source_or_fail(url, label)
     headers = _upstream_headers()
+    auth = _upstream_auth()
     verify = _verify_config()
     timeout = httpx.Timeout(connect=4.0, read=8.0, write=8.0, pool=4.0)
     async with httpx.AsyncClient(timeout=timeout, follow_redirects=True, verify=verify, trust_env=False) as client:
         try:
-            resp = await client.get(url, headers=headers)
+            resp = await client.get(url, headers=headers, auth=auth)
         except httpx.HTTPError as exc:
             detail = f"Unable to reach {label}: {exc.__class__.__name__}"
             message = str(exc).strip()

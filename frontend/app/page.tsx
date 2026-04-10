@@ -9,7 +9,7 @@ import { buildThemeConfig, fetchDashboardThemeConfig, saveDashboardThemeConfig }
 import { ThemeName } from "@/lib/theme";
 
 export default function HomePage() {
-  const { theme, setTheme } = useTheme();
+  const { theme, setGuestTheme, setUserTheme, resetToGuestTheme } = useTheme();
   const [loggedIn, setLoggedIn] = useState(false);
   const [themeSaving, setThemeSaving] = useState(false);
   const [themeConfig, setThemeConfig] = useState<ReturnType<typeof buildThemeConfig> | null>(null);
@@ -23,12 +23,13 @@ export default function HomePage() {
         const cfg = await fetchDashboardThemeConfig();
         if (!cfg) return;
         setThemeConfig(cfg);
-        setTheme(cfg.theme as ThemeName);
+        setUserTheme(cfg.theme as ThemeName);
       })
       .catch(() => setLoggedIn(false));
-  }, [setTheme]);
+  }, [setUserTheme]);
 
   function handleLogout() {
+    resetToGuestTheme();
     logoutToLogin();
     setLoggedIn(false);
   }
@@ -37,7 +38,11 @@ export default function HomePage() {
     if (nextTheme === theme || themeSaving) return;
     const previousTheme = theme;
     const nextConfig = buildThemeConfig(themeConfig, nextTheme);
-    setTheme(nextTheme);
+    if (loggedIn) {
+      setUserTheme(nextTheme);
+    } else {
+      setGuestTheme(nextTheme);
+    }
     setThemeSaving(true);
     try {
       if (loggedIn) {
@@ -47,7 +52,11 @@ export default function HomePage() {
         setThemeConfig(nextConfig);
       }
     } catch {
-      setTheme(previousTheme);
+      if (loggedIn) {
+        setUserTheme(previousTheme);
+      } else {
+        setGuestTheme(previousTheme);
+      }
     } finally {
       setThemeSaving(false);
     }
@@ -60,7 +69,7 @@ export default function HomePage() {
           <h1>Emoti AIoT Dashboard</h1>
           <ThemeSwitcher theme={theme} onChange={handleThemeChange} disabled={themeSaving} />
         </div>
-        <p className="lead">Face-gated robot control with encrypted wireless links and emotion-reactive OLED eyes.</p>
+        <p className="lead">Face-gated robot control with encrypted wireless links, emotion-reactive OLED eyes, and MacBook built-in camera support.</p>
         <div className="actions-row" style={{ marginTop: "0.75rem" }}>
           {loggedIn ? (
             <>

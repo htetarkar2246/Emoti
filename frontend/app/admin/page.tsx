@@ -26,7 +26,7 @@ type AdminUsersResponse = {
 
 export default function AdminPage() {
   const router = useRouter();
-  const { theme, setTheme } = useTheme();
+  const { theme, setUserTheme, resetToGuestTheme } = useTheme();
   const [username, setUsername] = useState("");
   const [users, setUsers] = useState<AdminUser[]>([]);
   const [totalUsers, setTotalUsers] = useState(0);
@@ -59,6 +59,7 @@ export default function AdminPage() {
         : "";
 
   function handleLogout() {
+    resetToGuestTheme();
     logoutToLogin();
   }
 
@@ -72,7 +73,7 @@ export default function AdminPage() {
     const res = await authenticatedFetch(`${apiBase()}/admin/users`);
     if (!res.ok) {
       if (res.status === 403) {
-        setLoadError("Admin access required. Your current user is not in ADMIN_USERNAMES.");
+        setLoadError("Admin access required. Your current user is not an admin.");
         setUsers([]);
         setTotalUsers(0);
         setStatus("Access denied");
@@ -105,7 +106,7 @@ export default function AdminPage() {
       const cfg = await fetchDashboardThemeConfig();
       if (cfg) {
         setThemeConfig(cfg);
-        setTheme(cfg.theme as ThemeName);
+        setUserTheme(cfg.theme as ThemeName);
       }
       if (!me.is_admin) {
         router.push("/dashboard");
@@ -138,10 +139,8 @@ export default function AdminPage() {
       }
       const data = (await res.json()) as { deleted_users: number; deleted_related_rows: number };
       setConfirmText("");
-      setUsers([]);
-      setTotalUsers(0);
-      setAdminUsernames([]);
-      setStatus(`Deleted ${data.deleted_users} users and ${data.deleted_related_rows} related rows.`);
+      setStatus(`Deleted ${data.deleted_users} non-admin users and ${data.deleted_related_rows} related rows.`);
+      await loadUsers(true);
     } catch {
       setStatus("Delete request failed");
     } finally {
@@ -233,13 +232,13 @@ export default function AdminPage() {
     if (nextTheme === theme || themeSaving) return;
     const previousTheme = theme;
     const nextConfig = buildThemeConfig(themeConfig, nextTheme);
-    setTheme(nextTheme);
+    setUserTheme(nextTheme);
     setThemeSaving(true);
     try {
       const saved = await saveDashboardThemeConfig(nextConfig);
       setThemeConfig(saved);
     } catch {
-      setTheme(previousTheme);
+      setUserTheme(previousTheme);
     } finally {
       setThemeSaving(false);
     }
@@ -282,7 +281,7 @@ export default function AdminPage() {
           <article className="admin-metric-card">
             <p className="admin-metric-label">Admin Accounts</p>
             <h3 className="admin-metric-value">{adminCount}</h3>
-            <p className="admin-metric-note">{adminUsernames.length} configured admins.</p>
+            <p className="admin-metric-note">{adminUsernames.length} admin accounts in the database.</p>
           </article>
           <article className="admin-metric-card">
             <p className="admin-metric-label">Locked Accounts</p>
@@ -309,14 +308,14 @@ export default function AdminPage() {
           </div>
         </div>
         <div className="admin-subsection admin-chip-block">
-          <p className="lead section-title">Configured Admin Usernames</p>
+          <p className="lead section-title">Admin Accounts</p>
           <div className="status-chips">
             {adminUsernames.length > 0 ? (
               adminUsernames.map((name) => (
                 <span key={name} className="status-chip good">{name}</span>
               ))
             ) : (
-              <span className="status-chip bad">No admin usernames configured</span>
+              <span className="status-chip bad">No admin accounts found</span>
             )}
           </div>
         </div>
@@ -327,20 +326,20 @@ export default function AdminPage() {
         <div className="admin-section-head">
           <div>
             <p className="admin-eyebrow admin-eyebrow-danger">Restricted</p>
-            <h3>Delete All Users</h3>
+            <h3>Delete Non-Admin Users</h3>
           </div>
           <span className={`status-chip ${dangerEnabled ? "bad" : ""}`.trim()}>
             {deleting ? "Deleting..." : totalUsers === 0 ? "No users available" : "Requires explicit confirmation"}
           </span>
         </div>
-        <p className="lead admin-danger-lead">This removes users and related records. Use only for full environment cleanup.</p>
+        <p className="lead admin-danger-lead">This removes non-admin users and their related records while preserving the bootstrap admin account.</p>
         <div className="admin-danger-grid">
           <div className="admin-danger-callout">
             <p className="admin-danger-callout-label">Safety Notes</p>
             <div className="admin-danger-inline-notes">
-              <span className="status-chip bad">Deletes users</span>
+              <span className="status-chip bad">Deletes non-admin users</span>
               <span className="status-chip bad">Deletes related records</span>
-              <span className="status-chip">Requires `DELETE ALL`</span>
+              <span className="status-chip">Preserves admin</span>
             </div>
             <p className="lead admin-danger-brief">
               Review the directory first, then enter the exact phrase to unlock the action.
@@ -359,7 +358,7 @@ export default function AdminPage() {
             <div className="admin-danger-footer">
               <p className="lead admin-danger-hint">Phrase required: `DELETE ALL`</p>
               <button className="btn btn-warn" onClick={handleDeleteAllUsers} disabled={!dangerEnabled}>
-                {deleting ? "Deleting..." : "Delete All Users"}
+                {deleting ? "Deleting..." : "Delete Non-Admin Users"}
               </button>
             </div>
           </div>

@@ -15,7 +15,7 @@
     "test:camera-selection": "node -e \"require('fs').rmSync('.test-dist',{recursive:true,force:true})\" && tsc -p tsconfig.camera-tests.json && node --test .test-dist/tests/webcamSelection.test.js"
   },
   "dependencies": {
-    "next": "15.4.6",
+    "next": "^15.5.14",
     "react": "19.1.1",
     "react-dom": "19.1.1"
   },

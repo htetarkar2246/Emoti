@@ -19,7 +19,32 @@ Emoti is a full-stack AIoT demo that connects a Next.js dashboard, a FastAPI bac
 
 ## Environment
 
-Copy `.env.example` to `.env` and replace placeholders.
+Use `.env.example` as the shared reference file, then create the runtime env files that each app actually loads:
+
+- `backend/.env` for FastAPI
+- `frontend/.env.local` for Next.js public variables
+
+macOS / Linux:
+
+```bash
+cp .env.example backend/.env
+cat > frontend/.env.local <<'EOF'
+NEXT_PUBLIC_API_BASE_URL=http://localhost:8000/api
+NEXT_PUBLIC_WS_BASE_URL=ws://localhost:8000/api
+NEXT_PUBLIC_CONTROL_HMAC_SECRET=replace-with-the-same-control-hmac-secret
+EOF
+```
+
+Windows PowerShell:
+
+```powershell
+Copy-Item .env.example backend/.env
+@"
+NEXT_PUBLIC_API_BASE_URL=http://localhost:8000/api
+NEXT_PUBLIC_WS_BASE_URL=ws://localhost:8000/api
+NEXT_PUBLIC_CONTROL_HMAC_SECRET=replace-with-the-same-control-hmac-secret
+"@ | Set-Content frontend/.env.local
+```
 
 Important variables:
 
@@ -42,12 +67,117 @@ USB_CAMERA_FPS=15
 ```
 
 `CONTROL_HMAC_SECRET` and `NEXT_PUBLIC_CONTROL_HMAC_SECRET` must match for live control signing to work.
+`CORS_ORIGINS` can stay as a comma-separated list in `backend/.env`.
 
 ## Run Locally
 
-### Backend
+### Step By Step (Mac)
+
+1. Open Terminal and go to the project:
 
 ```bash
+cd /Users/htetarkar2246/Desktop/B115-CRP/Emoti/Emoti
+```
+
+2. Create the backend and frontend env files:
+
+```bash
+cp .env.example backend/.env
+cat > frontend/.env.local <<'EOF'
+NEXT_PUBLIC_API_BASE_URL=http://localhost:8000/api
+NEXT_PUBLIC_WS_BASE_URL=ws://localhost:8000/api
+NEXT_PUBLIC_CONTROL_HMAC_SECRET=replace-with-the-same-control-hmac-secret
+EOF
+```
+
+3. Edit `backend/.env` and replace the placeholder secrets:
+
+```env
+JWT_SECRET=replace-with-a-long-random-jwt-secret
+CONTROL_HMAC_SECRET=replace-with-a-long-random-control-hmac-secret
+ROBOT_WS_TOKEN=replace-with-a-long-random-robot-token
+```
+
+4. Copy the same control secret into `frontend/.env.local`:
+
+```env
+NEXT_PUBLIC_CONTROL_HMAC_SECRET=replace-with-the-same-control-hmac-secret
+```
+
+5. If your Mac already uses Postgres on port `5432`, create or reuse a separate local cluster for this project and point `DATABASE_URL` to it. Example:
+
+```env
+DATABASE_URL=postgresql+psycopg://emoti@127.0.0.1:55432/emoti
+```
+
+6. Start Redis:
+
+```bash
+brew services start redis
+```
+
+7. Start the local Postgres cluster for this project if you are using the separate `55432` setup:
+
+```bash
+/opt/homebrew/opt/postgresql@15/bin/pg_ctl -D /Users/htetarkar2246/Desktop/B115-CRP/Emoti/Emoti/.local/pg15data -l /Users/htetarkar2246/Desktop/B115-CRP/Emoti/Emoti/.local/pg15log/server.log -o "-p 55432" start
+```
+
+8. Open a terminal for the backend and create the virtual environment in `backend/` if needed:
+
+```bash
+cd /Users/htetarkar2246/Desktop/B115-CRP/Emoti/Emoti/backend
+/opt/homebrew/bin/python3.11 -m venv venv
+source venv/bin/activate
+pip install -r requirements.txt
+```
+
+9. Start the backend:
+
+```bash
+uvicorn app.main:app --reload --host 0.0.0.0 --port 8000
+```
+
+10. Open a second terminal for the frontend:
+
+```bash
+cd /Users/htetarkar2246/Desktop/B115-CRP/Emoti/Emoti/frontend
+npm install
+npm run dev
+```
+
+11. Open the app in your browser:
+
+- `http://localhost:3000`
+- `http://localhost:8000/health`
+- `http://localhost:8000/ready`
+
+12. Allow browser camera access when prompted. On Mac, login/register/local emotion camera use the built-in camera through the browser.
+
+13. The first account you register becomes the admin account. Every later account is a regular user.
+
+14. If you see `address already in use` on `8000`, `3000`, or `5173`, clear the busy port first:
+
+```bash
+kill -9 $(lsof -ti :8000)
+kill -9 $(lsof -ti :3000)
+kill -9 $(lsof -ti :5173)
+```
+
+### Backend
+
+macOS / Linux:
+
+```bash
+cd backend
+/opt/homebrew/bin/python3.11 -m venv venv
+source venv/bin/activate
+pip install -r requirements.txt
+uvicorn app.main:app --reload --host 0.0.0.0 --port 8000
+```
+
+Windows:
+
+```powershell
 cd backend
 py -3.11 -m venv venv
 venv\Scripts\activate
@@ -55,23 +185,27 @@ pip install -r requirements.txt
 uvicorn app.main:app --reload --host 0.0.0.0 --port 8000
 ```
 
+If `5432` is already occupied on macOS, run a separate local Postgres instance for this repo on another port such as `55432`, then update `DATABASE_URL` in `backend/.env`.
+
 Backend startup now self-heals partial schema loss by recreating any missing app tables defined in the SQLAlchemy metadata. If a couple of tables were dropped, restart the backend, confirm `GET /ready` returns a healthy database check, then retry the user action.
 
 If you need to recreate missing tables without a full backend restart:
 
 ```bash
 cd backend
-venv\Scripts\python.exe scripts\create_missing_tables.py
+source venv/bin/activate
+python scripts/create_missing_tables.py
 ```
 
 If you need a clean rollout, wipe all existing users in a separate terminal after `.env` is configured:
 
 ```bash
 cd backend
-venv\Scripts\python.exe scripts\wipe_users.py
+source venv/bin/activate
+python scripts/wipe_users.py
 ```
 
-After the wipe, fresh registration is enabled again. The exact username `Htet` becomes the admin account when registered. All other usernames are regular users.
+After the wipe, fresh registration is enabled again. The first account registered becomes the admin account. All later registrations are regular users.
 
 ### Frontend
 
@@ -87,12 +221,14 @@ npm run dev
 cd frontend
 npm run lint
 npm run build
+npm run test:camera-selection
 
 cd ..
-backend\venv\Scripts\python.exe -m pytest backend\tests\test_api.py -q
+backend/venv/bin/python -m pytest backend/tests/test_api.py -q
 
 cd backend
-venv\Scripts\python.exe -m pytest -q
+source venv/bin/activate
+pytest -q
 ```
 
 ## Run With Docker
@@ -104,9 +240,11 @@ docker compose up --build
 
 Services:
 
-- Frontend: `http://localhost:3000`
-- Backend health: `http://localhost:8000/health`
-- Backend ready: `http://localhost:8000/ready`
+- Frontend: `http://localhost:3001`
+- Backend health: `http://localhost:8001/health`
+- Backend ready: `http://localhost:8001/ready`
+- Postgres from your host: `127.0.0.1:55432`
+- Redis from your host: `127.0.0.1:6380`
 
 `/ready` now reports database reachability and whether any required app tables are still missing.
 
@@ -115,6 +253,13 @@ Compose now injects container-safe backend URLs:
 - Postgres via `postgres:5432`
 - Redis via `redis:6379`
 - Frontend build args for `NEXT_PUBLIC_*` values
+
+Docker defaults use alternate host ports so the compose stack can run alongside local macOS services:
+
+- `3001 -> frontend`
+- `8001 -> api`
+- `55432 -> postgres`
+- `6380 -> redis`
 
 ## Main API Endpoints
 
@@ -204,13 +349,20 @@ STREAM_SOURCE_MODE=usb
 USB_CAMERA_INDEX=1
 ```
 
-Login and register now also prefer the external USB webcam automatically in the browser after camera permission is granted.
+Login, register, and the local emotion camera use the browser webcam path. On Mac platforms the default camera selection now prefers the MacBook built-in camera when it is available.
 
-For admin access after the reset:
+For admin access after a clean slate:
 
-- Register the exact username `Htet`
+- Register the first account
 - Log in with that account and complete face verification
-- Any other username remains a regular user
+- Any later username remains a regular user
+
+## Troubleshooting
+
+- `address already in use` on `8000`, `3000`, or `5173`: an older backend/frontend/dev-server process is already running. Clear the port, then start the app again.
+- Backend ignores root `.env`: FastAPI loads `backend/.env`.
+- Frontend points to the wrong API host: check `frontend/.env.local`.
+- `.local/` contains machine-local runtime files for the local Postgres setup and should not be committed.
 
 ## ESP32 Integration
 

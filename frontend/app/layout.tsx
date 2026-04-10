@@ -22,7 +22,7 @@ export default function RootLayout({ children }: { children: React.ReactNode }) 
         <script
           dangerouslySetInnerHTML={{
             __html:
-              "(function(){try{var k='emoti_theme';var t=localStorage.getItem(k)||'mission';if(!/^(mission|space|amber|forest|mono)$/.test(t)){t='mission';}document.documentElement.setAttribute('data-theme',t);}catch(e){document.documentElement.setAttribute('data-theme','mission');}})();",
+              "(function(){try{var k='emoti_guest_theme';var legacy='emoti_theme';var t=localStorage.getItem(k)||localStorage.getItem(legacy)||'mission';if(!/^(mission|space|amber|forest|mono)$/.test(t)){t='mission';}localStorage.setItem(k,t);document.documentElement.setAttribute('data-theme',t);}catch(e){document.documentElement.setAttribute('data-theme','mission');}})();",
           }}
         />
       </head>

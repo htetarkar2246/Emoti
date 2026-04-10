@@ -9,12 +9,11 @@ import { useTheme } from "@/components/theme/useTheme";
 import { apiBase } from "@/lib/api";
 import { fetchMe } from "@/lib/authClient";
 import { postJson } from "@/lib/http";
-import { buildThemeConfig, saveDashboardThemeConfig } from "@/lib/themePreference";
 import { captureFrameDataUrl, startWebcam, stopWebcam } from "@/lib/webcamEmbedding";
 
 export default function LoginPage() {
   const router = useRouter();
-  const { theme, setTheme } = useTheme();
+  const { theme, setGuestTheme } = useTheme();
   const [username, setUsername] = useState("");
   const [password, setPassword] = useState("");
   const [showPassword, setShowPassword] = useState(false);
@@ -92,7 +91,6 @@ export default function LoginPage() {
       });
       localStorage.setItem("emoti_access", tokenData.access_token);
       localStorage.setItem("emoti_refresh", tokenData.refresh_token);
-      await saveDashboardThemeConfig(buildThemeConfig(null, theme)).catch(() => undefined);
       notify("Authenticated", "success");
       router.push("/dashboard");
     } catch (err: unknown) {
@@ -108,9 +106,9 @@ export default function LoginPage() {
       <section className="panel auth-card">
         <div className="panel-header">
           <h2>Secure Login</h2>
-          <ThemeSwitcher theme={theme} onChange={setTheme} />
+          <ThemeSwitcher theme={theme} onChange={setGuestTheme} />
         </div>
-        <p className="lead">Password + liveness + face verification are required.</p>
+        <p className="lead">Password + liveness + face verification are required. MacBook built-in cameras are supported.</p>
         <div className="grid">
           <label>
             Username
@@ -202,7 +200,7 @@ export default function LoginPage() {
               <span className="liquid-toggle-track">
                 <span className="liquid-toggle-knob" />
               </span>
-              <span className="liquid-toggle-text">Webcam</span>
+              <span className="liquid-toggle-text">Camera</span>
               <span className={`liquid-toggle-state ${cameraOn ? "on" : "off"}`}>{cameraOn ? "ON" : "OFF"}</span>
             </button>
           </div>

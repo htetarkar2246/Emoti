@@ -1,4 +1,5 @@
-export const THEME_STORAGE_KEY = "emoti_theme";
+export const GUEST_THEME_STORAGE_KEY = "emoti_guest_theme";
+export const LEGACY_THEME_STORAGE_KEY = "emoti_theme";
 
 export type ThemeName = "mission" | "space" | "amber" | "forest" | "mono";
 

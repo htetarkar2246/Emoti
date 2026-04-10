@@ -4,7 +4,7 @@ import assert from "node:assert/strict";
 import {
   pickUsbOnlyDevice,
   pickPreferredDefaultDevice,
-  rememberableExternalDeviceId,
+  rememberableDeviceId,
   type WebcamSelectionDevice,
 } from "../lib/webcamSelection";
 
@@ -43,17 +43,16 @@ test("usb-only fails closed when only internal cameras are present", () => {
   }
 });
 
-test("default selection ignores remembered built-in device when an external webcam is present", () => {
+test("default selection keeps a remembered built-in camera when it is still available", () => {
   const result = pickPreferredDefaultDevice(
     [
       device("internal-1", "Integrated Camera"),
       device("external-1", "Logitech USB Webcam"),
     ],
-    undefined,
-    "internal-1",
+    { rememberedDeviceId: "internal-1" },
   );
 
-  assert.equal(result?.deviceId, "external-1");
+  assert.equal(result?.deviceId, "internal-1");
 });
 
 test("usb-only fails when multiple external webcams are present", () => {
@@ -104,12 +103,26 @@ test("usb-only prefers remembered external device when it is still available", (
   }
 });
 
-test("only external devices are remembered for future sessions", () => {
+test("recognized built-in and external devices can be remembered for future sessions", () => {
   const devices = [
-    device("internal-1", "Integrated Camera"),
+    device("internal-1", "FaceTime HD Camera"),
     device("external-1", "USB Webcam"),
+    device("unknown-1", "Camera 3"),
   ];
 
-  assert.equal(rememberableExternalDeviceId(devices, "internal-1"), "");
-  assert.equal(rememberableExternalDeviceId(devices, "external-1"), "external-1");
+  assert.equal(rememberableDeviceId(devices, "internal-1"), "internal-1");
+  assert.equal(rememberableDeviceId(devices, "external-1"), "external-1");
+  assert.equal(rememberableDeviceId(devices, "unknown-1"), "");
+});
+
+test("default selection prefers MacBook built-in camera on mac platforms", () => {
+  const result = pickPreferredDefaultDevice(
+    [
+      device("external-1", "Logitech USB Webcam"),
+      device("internal-1", "FaceTime HD Camera"),
+    ],
+    { platform: "mac" },
+  );
+
+  assert.equal(result?.deviceId, "internal-1");
 });

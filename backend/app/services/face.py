@@ -112,6 +112,10 @@ def _decode_image(image_base64: str):
     return image
 
 
+def decode_image(image_base64: str):
+    return _decode_image(image_base64)
+
+
 def _extract_primary_face(image_base64: str):
     cv2 = importlib.import_module("cv2")
     image = _decode_image(image_base64)

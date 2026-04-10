@@ -37,6 +37,7 @@ backend/.pytest_cache/
 # Local databases / runtime files
 *.sqlite3
 *.db
+.local/
 backend/.stream_runtime_source.json
 
 # Node / Next.js
@@ -58,4 +59,3 @@ frontend/.test-dist/
 *.bin
 *.elf
 *.map
-

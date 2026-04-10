@@ -13,7 +13,7 @@ import { captureFrameDataUrl, startWebcam, stopWebcam } from "@/lib/webcamEmbedd
 
 export default function RegisterPage() {
   const router = useRouter();
-  const { theme, setTheme } = useTheme();
+  const { theme, setGuestTheme } = useTheme();
   const [username, setUsername] = useState("");
   const [password, setPassword] = useState("");
   const [confirmPassword, setConfirmPassword] = useState("");
@@ -111,10 +111,10 @@ export default function RegisterPage() {
               Set your account details, then turn on the webcam to capture a face profile for sign-in.
             </p>
             <p className="lead register-lead">
-              Register the exact username <code>Htet</code> if you want this account to become the admin account.
+              The very first account registered becomes the admin account. Accounts created later are standard users.
             </p>
           </div>
-          <ThemeSwitcher theme={theme} onChange={setTheme} />
+          <ThemeSwitcher theme={theme} onChange={setGuestTheme} />
         </div>
 
         <div className="register-layout">
@@ -138,7 +138,7 @@ export default function RegisterPage() {
                   className="full-width"
                 />
                 <p className="register-field-note">Letters, numbers, dot, underscore, and hyphen are supported.</p>
-                <p className="register-field-note">Only the exact username `Htet` becomes admin. Any other username is a regular user.</p>
+                <p className="register-field-note">The first successful registration becomes admin. Later registrations stay regular users.</p>
               </label>
 
               <div className="register-password-grid">

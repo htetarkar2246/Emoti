@@ -1,7 +1,8 @@
 from pathlib import Path
+from typing import Annotated
 
 from pydantic import field_validator
-from pydantic_settings import BaseSettings, SettingsConfigDict
+from pydantic_settings import BaseSettings, NoDecode, SettingsConfigDict
 
 
 ENV_FILE = Path(__file__).resolve().parents[2] / ".env"
@@ -12,8 +13,8 @@ class Settings(BaseSettings):
 
     ENVIRONMENT: str = "dev"
     ALLOW_BOOTSTRAP_USER: bool = False
-    CORS_ORIGINS: list[str] = ["http://localhost:3000", "http://127.0.0.1:3000"]
-    ADMIN_USERNAMES: str = "admin"
+    CORS_ORIGINS: Annotated[list[str], NoDecode] = ["http://localhost:3000", "http://127.0.0.1:3000"]
+    ADMIN_USERNAMES: str = "Htet"  # Deprecated compatibility setting; admin role is database-backed.
     DATABASE_URL: str = "postgresql+psycopg://emoti:emoti_dev_password@localhost:5432/emoti"
     REDIS_URL: str = "redis://localhost:6379/0"
     JWT_SECRET: str = "change-me"
@@ -21,6 +22,11 @@ class Settings(BaseSettings):
     ACCESS_TOKEN_EXPIRE_MINUTES: int = 10
     REFRESH_TOKEN_EXPIRE_MINUTES: int = 1440
     FACE_MATCH_THRESHOLD: float = 0.84
+    EMOTION_DETECTOR_ENABLE_DEEPFACE: bool = True
+    EMOTION_DETECTOR_BACKEND: str = "opencv"
+    EMOTION_DETECTOR_TARGET_FPS: float = 3.0
+    EMOTION_DETECTOR_CONFIDENCE_THRESHOLD: float = 0.48
+    EMOTION_DETECTOR_SMOOTHING_WINDOW: int = 5
     CONTROL_TOKEN_TTL_SECONDS: int = 60
     CONTROL_COMMAND_TTL_SECONDS: int = 300
     STREAM_SOURCE_URL: str = "http://localhost:8080/video"

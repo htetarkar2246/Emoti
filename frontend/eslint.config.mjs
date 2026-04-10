@@ -8,7 +8,7 @@ const compat = new FlatCompat({ baseDirectory: __dirname });
 
 const config = [
   {
-    ignores: [".next/**", ".test-dist/**", "node_modules/**", "tsconfig.tsbuildinfo"],
+    ignores: [".next/**", ".test-dist/**", "next-env.d.ts", "node_modules/**", "tsconfig.tsbuildinfo"],
   },
   ...compat.extends("next/core-web-vitals", "next/typescript"),
   {

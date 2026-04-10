@@ -1,11 +1,13 @@
 "use client";
 
 import { createContext, useContext, useLayoutEffect, useMemo, useState } from "react";
-import { DEFAULT_THEME, normalizeTheme, THEME_STORAGE_KEY, ThemeName } from "@/lib/theme";
+import { DEFAULT_THEME, GUEST_THEME_STORAGE_KEY, LEGACY_THEME_STORAGE_KEY, normalizeTheme, ThemeName } from "@/lib/theme";
 
 type ThemeContextValue = {
   theme: ThemeName;
-  setTheme: (theme: ThemeName) => void;
+  setGuestTheme: (theme: ThemeName) => void;
+  setUserTheme: (theme: ThemeName) => void;
+  resetToGuestTheme: () => void;
 };
 
 const ThemeContext = createContext<ThemeContextValue | null>(null);
@@ -16,6 +18,7 @@ function applyTheme(theme: ThemeName) {
 
 export default function ThemeProvider({ children }: { children: React.ReactNode }) {
   const [theme, setThemeState] = useState<ThemeName>(DEFAULT_THEME);
+  const [guestTheme, setGuestThemeState] = useState<ThemeName>(DEFAULT_THEME);
 
   useLayoutEffect(() => {
     applyTheme(theme);
@@ -23,9 +26,12 @@ export default function ThemeProvider({ children }: { children: React.ReactNode 
 
   useLayoutEffect(() => {
     try {
-      const saved = normalizeTheme(localStorage.getItem(THEME_STORAGE_KEY));
+      const saved = normalizeTheme(localStorage.getItem(GUEST_THEME_STORAGE_KEY) || localStorage.getItem(LEGACY_THEME_STORAGE_KEY));
+      setGuestThemeState(saved);
       setThemeState(saved);
+      localStorage.setItem(GUEST_THEME_STORAGE_KEY, saved);
     } catch {
+      setGuestThemeState(DEFAULT_THEME);
       setThemeState(DEFAULT_THEME);
     }
   }, []);
@@ -33,16 +39,23 @@ export default function ThemeProvider({ children }: { children: React.ReactNode 
   const value = useMemo<ThemeContextValue>(
     () => ({
       theme,
-      setTheme: (next) => {
+      setGuestTheme: (next) => {
+        setGuestThemeState(next);
         setThemeState(next);
         try {
-          localStorage.setItem(THEME_STORAGE_KEY, next);
+          localStorage.setItem(GUEST_THEME_STORAGE_KEY, next);
         } catch {
           // Ignore storage failures in restricted browser contexts.
         }
       },
+      setUserTheme: (next) => {
+        setThemeState(next);
+      },
+      resetToGuestTheme: () => {
+        setThemeState(guestTheme);
+      },
     }),
-    [theme]
+    [guestTheme, theme]
   );
 
   return <ThemeContext.Provider value={value}>{children}</ThemeContext.Provider>;

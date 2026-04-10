@@ -6,11 +6,11 @@ import { useEffect, useMemo, useRef, useState } from "react";
 import ThemeSwitcher from "@/components/theme/ThemeSwitcher";
 import { useTheme } from "@/components/theme/useTheme";
 import { apiBase, bearerHeaders, controlHmacSecret, wsBase } from "@/lib/api";
-import { fetchMe, logoutToLogin } from "@/lib/authClient";
+import { authenticatedFetch, fetchMe, logoutToLogin } from "@/lib/authClient";
 import { signControlPacket } from "@/lib/hmac";
 import CameraToolkit from "@/components/CameraToolkit";
 import { DEFAULT_THEME, normalizeTheme, ThemeName } from "@/lib/theme";
-import { startWebcam, stopWebcam } from "@/lib/webcamEmbedding";
+import { captureFrameDataUrl, startWebcam, stopWebcam } from "@/lib/webcamEmbedding";
 import {
   buildThemeConfig,
   DEFAULT_THEME_CONFIG,
@@ -33,10 +33,21 @@ type DashboardConfig = {
 };
 
 const defaultConfig: DashboardConfig = DEFAULT_THEME_CONFIG;
+const LOCAL_EMOTION_POLL_MS = 350;
+
+type LocalEmotionStatus = "camera_off" | "ready" | "detecting" | "detected" | "no_face" | "backend_unavailable" | "error";
+
+type LocalEmotionResponse = {
+  status: "ok" | "no_face" | "error";
+  emotion: "angry" | "surprised" | "happy" | "sad" | "neutral" | null;
+  confidence: number | null;
+  raw_emotions?: Record<string, number> | null;
+  latency_ms: number;
+};
 
 export default function DashboardPage() {
   const router = useRouter();
-  const { theme, setTheme } = useTheme();
+  const { theme, setUserTheme, resetToGuestTheme } = useTheme();
   const [username, setUsername] = useState("");
   const [isAdmin, setIsAdmin] = useState(false);
   const [config, setConfig] = useState<DashboardConfig>(defaultConfig);
@@ -76,6 +87,11 @@ export default function DashboardPage() {
   const [talkSupported, setTalkSupported] = useState(true);
   const [telemetry, setTelemetry] = useState<Record<string, unknown>>({});
   const [localCamOn, setLocalCamOn] = useState(false);
+  const [localEmotionStatus, setLocalEmotionStatus] = useState<LocalEmotionStatus>("camera_off");
+  const [localEmotionLabel, setLocalEmotionLabel] = useState<LocalEmotionResponse["emotion"]>(null);
+  const [localEmotionConfidence, setLocalEmotionConfidence] = useState<number | null>(null);
+  const [localEmotionLatencyMs, setLocalEmotionLatencyMs] = useState<number | null>(null);
+  const [localEmotionUpdatedAt, setLocalEmotionUpdatedAt] = useState<number | null>(null);
   const [security, setSecurity] = useState("token:unknown");
   const [session, setSession] = useState<{ id: number; token: string } | null>(null);
   const [themeSaving, setThemeSaving] = useState(false);
@@ -96,6 +112,9 @@ export default function DashboardPage() {
   const talkScriptProcessorRef = useRef<ScriptProcessorNode | null>(null);
   const talkPcmChunksRef = useRef<Float32Array[]>([]);
   const talkFlushTimerRef = useRef<number | null>(null);
+  const localEmotionTimerRef = useRef<number | null>(null);
+  const localEmotionAbortRef = useRef<AbortController | null>(null);
+  const localEmotionInFlightRef = useRef(false);
 
   const streamUrl = useMemo(() => `${apiBase()}/stream/robot`, []);
   const audioUrl = useMemo(() => `${apiBase()}/stream/robot-audio`, []);
@@ -117,6 +136,44 @@ export default function DashboardPage() {
     !message.toLowerCase().includes("play() request was interrupted") &&
     !message.toLowerCase().includes("play request was interrupted");
   const canCaptureScreenshot = streamEnabled && (cameraCaps.snapshot || hasStreamFrame);
+  const localEmotionConfidencePercent = localEmotionConfidence === null ? null : Math.round(localEmotionConfidence * 100);
+  const formattedLocalEmotionLabel = localEmotionLabel ? `${localEmotionLabel.charAt(0).toUpperCase()}${localEmotionLabel.slice(1)}` : null;
+  const localEmotionTitle = (() => {
+    switch (localEmotionStatus) {
+      case "camera_off":
+        return "Camera off";
+      case "ready":
+        return "Ready";
+      case "detecting":
+        return formattedLocalEmotionLabel || "Emotion";
+      case "no_face":
+        return "No face";
+      case "backend_unavailable":
+        return "Backend unavailable";
+      case "error":
+        return "Analysis error";
+      default:
+        return formattedLocalEmotionLabel || "Detected";
+    }
+  })();
+  const localEmotionNote = (() => {
+    switch (localEmotionStatus) {
+      case "camera_off":
+        return "Turn on the local camera to start DeepFace analysis.";
+      case "ready":
+        return "Camera is ready. The detector will begin analyzing frames automatically.";
+      case "detecting":
+        return "";
+      case "no_face":
+        return "No face detected in the current frame.";
+      case "backend_unavailable":
+        return "DeepFace is unavailable on the backend right now.";
+      case "error":
+        return "Emotion analysis failed for the latest frame.";
+      default:
+        return "";
+    }
+  })();
   const streamSrc = useMemo(() => {
     const params = new URLSearchParams();
     if (streamNonce) params.set("v", String(streamNonce));
@@ -143,7 +200,7 @@ export default function DashboardPage() {
       const cfg = await fetchDashboardThemeConfig();
       if (cfg) {
         const savedTheme = normalizeTheme(cfg.theme);
-        setTheme(savedTheme);
+        setUserTheme(savedTheme);
         setConfig({
           layout: cfg.layout || {},
           widgets: cfg.widgets || defaultConfig.widgets,
@@ -183,7 +240,7 @@ export default function DashboardPage() {
       setMessage("Dashboard online");
     }
     init().catch(() => setMessage("Unable to initialize dashboard"));
-  }, [router]);
+  }, [router, setUserTheme]);
 
   useEffect(() => {
     if (typeof window === "undefined") return;
@@ -243,6 +300,8 @@ export default function DashboardPage() {
 
   useEffect(() => {
     return () => {
+      if (localEmotionTimerRef.current !== null) window.clearTimeout(localEmotionTimerRef.current);
+      localEmotionAbortRef.current?.abort();
       stopTalkback();
       stopWebcam(localStreamRef.current, localVideoRef.current);
       localStreamRef.current = null;
@@ -255,9 +314,16 @@ export default function DashboardPage() {
 
   async function handleToggleLocalCam() {
     if (localCamOn) {
+      if (localEmotionTimerRef.current !== null) window.clearTimeout(localEmotionTimerRef.current);
+      localEmotionAbortRef.current?.abort();
       stopWebcam(localStreamRef.current, localVideoRef.current);
       localStreamRef.current = null;
       setLocalCamOn(false);
+      setLocalEmotionStatus("camera_off");
+      setLocalEmotionLabel(null);
+      setLocalEmotionConfidence(null);
+      setLocalEmotionLatencyMs(null);
+      setLocalEmotionUpdatedAt(null);
       return;
     }
     try {
@@ -268,8 +334,107 @@ export default function DashboardPage() {
       const stream = await startWebcam(video);
       localStreamRef.current = stream;
       setLocalCamOn(true);
+      setLocalEmotionStatus("ready");
     } catch {}
   }
+
+  useEffect(() => {
+    if (!localCamOn) {
+      if (localEmotionTimerRef.current !== null) {
+        window.clearTimeout(localEmotionTimerRef.current);
+        localEmotionTimerRef.current = null;
+      }
+      localEmotionAbortRef.current?.abort();
+      localEmotionAbortRef.current = null;
+      localEmotionInFlightRef.current = false;
+      return;
+    }
+
+    let cancelled = false;
+    const scheduleNext = () => {
+      if (cancelled) return;
+      localEmotionTimerRef.current = window.setTimeout(runAnalysis, LOCAL_EMOTION_POLL_MS);
+    };
+
+    const runAnalysis = async () => {
+      if (cancelled || !localCamOn || localEmotionInFlightRef.current) {
+        scheduleNext();
+        return;
+      }
+      const video = localVideoRef.current;
+      if (!video || !video.videoWidth || !video.videoHeight) {
+        scheduleNext();
+        return;
+      }
+
+      localEmotionInFlightRef.current = true;
+      if (localEmotionStatus === "ready" || localEmotionStatus === "camera_off") {
+        setLocalEmotionStatus("detecting");
+      }
+
+      const controller = new AbortController();
+      localEmotionAbortRef.current = controller;
+
+      try {
+        const payload = {
+          image_base64: captureFrameDataUrl(video, "image/jpeg", 0.76),
+          stream_key: "local-camera",
+        };
+        const res = await authenticatedFetch(`${apiBase()}/dashboard/emotion/analyze`, {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify(payload),
+          signal: controller.signal,
+        });
+        if (res.status === 401) {
+          handleLogout();
+          return;
+        }
+        const body = (await res.json().catch(() => ({}))) as Partial<LocalEmotionResponse> & { detail?: string };
+        if (!res.ok) {
+          setLocalEmotionStatus(res.status === 503 ? "backend_unavailable" : "error");
+          setLocalEmotionLatencyMs(null);
+          return;
+        }
+        if (body.status === "no_face") {
+          setLocalEmotionStatus("no_face");
+          setLocalEmotionLatencyMs(typeof body.latency_ms === "number" ? body.latency_ms : null);
+          return;
+        }
+        if (body.status === "ok") {
+          setLocalEmotionStatus("detected");
+          setLocalEmotionLabel(body.emotion ?? null);
+          setLocalEmotionConfidence(typeof body.confidence === "number" ? body.confidence : null);
+          setLocalEmotionLatencyMs(typeof body.latency_ms === "number" ? body.latency_ms : null);
+          setLocalEmotionUpdatedAt(Date.now());
+          return;
+        }
+        setLocalEmotionStatus("error");
+      } catch (err) {
+        if (err instanceof DOMException && err.name === "AbortError") {
+          return;
+        }
+        setLocalEmotionStatus("backend_unavailable");
+      } finally {
+        localEmotionInFlightRef.current = false;
+        if (!cancelled && localCamOn) {
+          scheduleNext();
+        }
+      }
+    };
+
+    runAnalysis().catch(() => undefined);
+    return () => {
+      cancelled = true;
+      if (localEmotionTimerRef.current !== null) {
+        window.clearTimeout(localEmotionTimerRef.current);
+        localEmotionTimerRef.current = null;
+      }
+      localEmotionAbortRef.current?.abort();
+      localEmotionAbortRef.current = null;
+      localEmotionInFlightRef.current = false;
+    };
+  }, [localCamOn]);
 
   useEffect(() => {
     if (!streamEnabled) return;
@@ -402,7 +567,7 @@ export default function DashboardPage() {
 
     const saveSeq = ++themeSaveSeqRef.current;
     const nextConfig: DashboardConfig = buildThemeConfig(config, nextTheme);
-    setTheme(nextTheme);
+    setUserTheme(nextTheme);
     setConfig(nextConfig);
     setThemeSaving(true);
     setMessage("Saving theme...");
@@ -413,7 +578,7 @@ export default function DashboardPage() {
       setMessage(`Theme saved: ${nextTheme}`);
     } catch {
       if (saveSeq !== themeSaveSeqRef.current) return;
-      setTheme(previousTheme);
+      setUserTheme(previousTheme);
       setConfig((prev) => ({ ...prev, theme: previousTheme }));
       setMessage("Failed to save theme. Reverted to previous selection.");
     } finally {
@@ -447,8 +612,12 @@ export default function DashboardPage() {
 
   function handleLogout() {
     stopTalkback();
+    stopWebcam(localStreamRef.current, localVideoRef.current);
+    localStreamRef.current = null;
+    setLocalCamOn(false);
     wsRef.current?.close();
     setSession(null);
+    resetToGuestTheme();
     logoutToLogin();
   }
 
@@ -610,9 +779,19 @@ export default function DashboardPage() {
       setAudioPlaying(true);
       setAudioConnection("connected");
       setAudioState("live");
-    } catch {
-      setAudioConnection("connecting");
-      setAudioState("error");
+    } catch (error) {
+      const blocked = error instanceof DOMException && error.name === "NotAllowedError";
+      setAudioPlaying(false);
+      setAudioConnection("connected");
+      setAudioState(blocked ? "loading" : "error");
+    }
+  }
+
+  function handleSpeakerToggle() {
+    const nextMuted = !audioMuted;
+    setAudioMuted(nextMuted);
+    if (!nextMuted) {
+      startAudioPlayback().catch(() => undefined);
     }
   }
 
@@ -1104,7 +1283,7 @@ export default function DashboardPage() {
                           <button
                             type="button"
                             className={`audio-icon-btn speaker ${audioMuted ? "muted" : ""}`}
-                            onClick={() => setAudioMuted((v) => !v)}
+                            onClick={handleSpeakerToggle}
                             disabled={!incomingAudioAvailable}
                             aria-pressed={audioMuted}
                             aria-label={audioMuted ? "Unmute audio" : "Mute audio"}
@@ -1186,7 +1365,10 @@ export default function DashboardPage() {
         {showEmotion && (
           <div className="panel emotion-panel">
             <div className="stream-topbar emotion-topbar">
-              <h3>Local Camera</h3>
+              <div>
+                <h3>Emotion Camera</h3>
+                <p className="stream-tool-note">Uses your browser camera for local emotion monitoring.</p>
+              </div>
               <button
                 type="button"
                 className={`audio-mute-toggle cam-toggle ${localCamOn ? "" : "muted"}`}
@@ -1240,6 +1422,33 @@ export default function DashboardPage() {
                   )}
                 </div>
               </div>
+            </div>
+            <div className="emotion-insight-grid emotion-local-result">
+              <article className={`emotion-result-card ${localEmotionStatus === "detected" ? "detected" : localEmotionStatus}`}>
+                <div className="emotion-result-head">
+                  <div className="emotion-result-copy">
+                    <p className="emotion-card-label">Local Result</p>
+                    <h4 className="emotion-card-title">{localEmotionTitle}</h4>
+                    {localEmotionNote ? <p className="emotion-card-note">{localEmotionNote}</p> : null}
+                  </div>
+                  {localEmotionConfidencePercent !== null ? (
+                    <span className="emotion-confidence">
+                      <span className="emotion-confidence-label">Confidence</span>
+                      <span className="emotion-confidence-value">{localEmotionConfidencePercent}%</span>
+                    </span>
+                  ) : null}
+                </div>
+                <div className="emotion-result-meta">
+                  <span className="status-chip emotion-meta-chip emotion-meta-chip-primary">Emotion: {localEmotionTitle}</span>
+                  {localEmotionStatus !== "detecting" && localEmotionStatus !== "detected" ? (
+                    <span className="status-chip emotion-meta-chip">State: {localEmotionStatus.replaceAll("_", " ")}</span>
+                  ) : null}
+                  {localEmotionLatencyMs !== null ? <span className="status-chip emotion-meta-chip">Latency: {localEmotionLatencyMs} ms</span> : null}
+                  {localEmotionUpdatedAt ? (
+                    <span className="status-chip emotion-meta-chip">Updated: {new Date(localEmotionUpdatedAt).toLocaleTimeString([], { hour: "numeric", minute: "2-digit", second: "2-digit" })}</span>
+                  ) : null}
+                </div>
+              </article>
             </div>
           </div>
         )}

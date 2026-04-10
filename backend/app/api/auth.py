@@ -12,7 +12,7 @@ from app.core.config import settings
 from app.db.session import get_db
 from app.models.models import FaceProfile, SessionEvent, User
 from app.schemas.auth import FaceVerifyRequest, LivenessRequest, LoginRequest, LoginResponse, MeResponse, RefreshRequest, RegisterRequest, RegisterResponse, TokenResponse
-from app.services.admin_acl import is_admin_username
+from app.services.admin_acl import reconcile_single_admin
 from app.services import cache
 from app.services import face as face_service
 from jose import JWTError
@@ -64,10 +64,11 @@ async def register(payload: RegisterRequest, db: Session = Depends(get_db)):
         raise HTTPException(status_code=status.HTTP_409_CONFLICT, detail="Username already exists")
     sample = _extract_face_sample(payload.image_base64)
 
-    user = User(username=username, password_hash=hash_password(payload.password))
+    user = User(username=username, password_hash=hash_password(payload.password), is_admin=False)
     db.add(user)
     db.flush()
     db.add(FaceProfile(user_id=user.id, embedding_vector=json.dumps(sample.enhanced_embedding)))
+    reconcile_single_admin(db)
     try:
         db.commit()
     except IntegrityError:
@@ -186,10 +187,11 @@ async def bootstrap_user(payload: dict, db: Session = Depends(get_db)):
     existing = db.query(User).filter(func.lower(User.username) == username_key).first()
     if existing:
         return {"status": "exists"}
-    user = User(username=username, password_hash=hash_password(password))
+    user = User(username=username, password_hash=hash_password(password), is_admin=False)
     db.add(user)
     db.flush()
     db.add(FaceProfile(user_id=user.id, embedding_vector=json.dumps(embedding)))
+    reconcile_single_admin(db)
     db.commit()
     return {"status": "created", "username": username}
 
@@ -198,5 +200,5 @@ async def bootstrap_user(payload: dict, db: Session = Depends(get_db)):
 def me(user: User = Depends(current_user)):
     return MeResponse(
         username=user.username,
-        is_admin=is_admin_username(user.username, settings.ADMIN_USERNAMES),
+        is_admin=user.is_admin,
     )

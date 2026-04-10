@@ -3,8 +3,9 @@ const LAST_CAMERA_STORAGE_KEY = "emoti_last_camera_device_id";
 
 import {
   listDevicesForDisplay,
+  pickPreferredDefaultDevice,
   pickUsbOnlyDevice,
-  rememberableExternalDeviceId,
+  rememberableDeviceId,
   type VideoInputDevice,
   type WebcamSelectionDevice,
 } from "@/lib/webcamSelection";
@@ -33,6 +34,14 @@ function rememberDeviceId(deviceId: string | undefined): void {
 
 function defaultDeviceLabel(index: number): string {
   return `Camera ${index + 1}`;
+}
+
+function detectPlatform(): "mac" | "other" {
+  if (typeof navigator === "undefined") {
+    return "other";
+  }
+  const platform = `${navigator.platform || ""} ${navigator.userAgent || ""}`.toLowerCase();
+  return /mac|iphone|ipad|ios/.test(platform) ? "mac" : "other";
 }
 
 export async function listVideoInputDevices(): Promise<VideoInputDevice[]> {
@@ -89,7 +98,7 @@ export async function startWebcam(video: HTMLVideoElement, options?: string | St
   const attachStream = async (stream: MediaStream): Promise<MediaStream> => {
     video.srcObject = stream;
     await video.play();
-    const nextRememberedDeviceId = rememberableExternalDeviceId(
+    const nextRememberedDeviceId = rememberableDeviceId(
       discoveredDevices,
       stream.getVideoTracks()[0]?.getSettings().deviceId,
     );
@@ -130,7 +139,12 @@ export async function startWebcam(video: HTMLVideoElement, options?: string | St
       deviceId: device.deviceId,
       label: device.label,
     }));
-    return attachStream(await openStream(requestedDeviceId));
+    const preferredDevice = pickPreferredDefaultDevice(discoveredDevices, {
+      requestedDeviceId,
+      rememberedDeviceId,
+      platform: detectPlatform(),
+    });
+    return attachStream(await openStream(preferredDevice?.deviceId));
   } catch (initialError) {
     if (initialError instanceof Error && mode === "usb-only") {
       throw initialError;
